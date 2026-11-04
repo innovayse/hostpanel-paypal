@@ -5,7 +5,7 @@ checkout page; the plugin captures the payment, reports its state to the host an
 external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
 
 - Plugin id: `paypal`, type `Payment`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.0.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.1.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
