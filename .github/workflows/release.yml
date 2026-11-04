@@ -199,6 +199,10 @@ jobs:
           mkdir -p artifacts
           zip_name="hostpanel-paypal-${TAG_NAME#v}.zip"
           (cd "dist/$PLUGIN_ID" && zip -X -r "../../artifacts/$zip_name" .)
+          if unzip -l "artifacts/$zip_name" | grep -q -E 'Hostpanel\.Sdk|Innovayse\.SDK|Polly|Microsoft\.Extensions'; then
+            echo "The package carries an assembly the host provides." >&2
+            exit 1
+          fi
           (cd artifacts && sha256sum "$zip_name" > "$zip_name.sha256")
           ls -l artifacts
 
