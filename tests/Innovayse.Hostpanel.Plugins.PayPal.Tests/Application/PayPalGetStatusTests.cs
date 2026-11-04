@@ -1,0 +1,233 @@
+using System.Net;
+using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Configuration;
+using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Exceptions;
+using Innovayse.Hostpanel.Plugins.PayPal.Tests.Support;
+using Hostpanel.Sdk.Plugins.Enums;
+
+namespace Innovayse.Hostpanel.Plugins.PayPal.Tests.Application;
+
+/// <summary>Reading a payment's state, including the capture of an order the payer approved.</summary>
+public class PayPalGetStatusTests
+{
+    /// <summary>An order the payer has not approved yet is pending and nothing is captured.</summary>
+    /// <param name="status">The order status word.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("CREATED")]
+    [InlineData("PAYER_ACTION_REQUIRED")]
+    [InlineData("SAVED")]
+    [InlineData("SOMETHING_NEW")]
+    public async Task GetStatusAsync_IsPendingBeforeApproval(string status)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order(status));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.TransactionId);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, PayPalSamples.CapturePath));
+    }
+
+    /// <summary>An approved order is captured, and the completed capture makes the payment paid with the amount PayPal took.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_CapturesAnApprovedOrder()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("APPROVED"));
+        harness.Handler.Reply(HttpMethod.Post, PayPalSamples.CapturePath, HttpStatusCode.Created, PayPalSamples.Captured());
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Paid, result.State);
+        Assert.Equal(PayPalSamples.CaptureId, result.TransactionId);
+        Assert.Equal(1050L, result.AmountMinor);
+        Assert.Equal("840", result.Currency);
+        var capture = harness.Handler.Requests.Single(r => r.Path == PayPalSamples.CapturePath);
+        Assert.Equal("hostpanel-capture-" + PayPalSamples.OrderId, capture.Headers["PayPal-Request-Id"]);
+        Assert.Equal("return=representation", capture.Headers["Prefer"]);
+    }
+
+    /// <summary>An order captured earlier is read, not captured twice.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_DoesNotCaptureACompletedOrder()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured());
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Paid, result.State);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, PayPalSamples.CapturePath));
+    }
+
+    /// <summary>When PayPal says the order was captured meanwhile, the current order is read and reported.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_ReadsTheOrderAgainWhenItWasAlreadyCaptured()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("APPROVED"));
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured());
+        harness.Handler.Reply(HttpMethod.Post, PayPalSamples.CapturePath, HttpStatusCode.UnprocessableEntity, PayPalSamples.Error("ORDER_ALREADY_CAPTURED"));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Paid, result.State);
+        Assert.Equal(2, harness.Handler.Count(HttpMethod.Get, PayPalSamples.OrderPath));
+    }
+
+    /// <summary>A funding source PayPal declines at capture ends the payment as declined.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_IsDeclinedWhenTheInstrumentIsDeclined()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("APPROVED"));
+        harness.Handler.Reply(HttpMethod.Post, PayPalSamples.CapturePath, HttpStatusCode.UnprocessableEntity, PayPalSamples.Error("INSTRUMENT_DECLINED"));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Declined, result.State);
+        Assert.Equal("INSTRUMENT_DECLINED", result.RawStatus);
+    }
+
+    /// <summary>Any other capture failure is raised so the host retries instead of concluding the payment.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_RaisesAnUnexpectedCaptureFailure()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("APPROVED"));
+        harness.Handler.Reply(HttpMethod.Post, PayPalSamples.CapturePath, HttpStatusCode.InternalServerError, PayPalSamples.Error("INTERNAL_SERVER_ERROR"));
+
+        var ex = await Assert.ThrowsAsync<PayPalApiException>(() => harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None));
+
+        Assert.Equal(500, ex.HttpStatus);
+    }
+
+    /// <summary>A voided order is declined.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_IsDeclinedWhenTheOrderIsVoided()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("VOIDED"));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Declined, result.State);
+    }
+
+    /// <summary>A capture PayPal holds is still pending; a denied or failed one is declined; a refunded one is never declined.</summary>
+    /// <param name="captureStatus">The capture status word.</param>
+    /// <param name="expected">The state the host should see.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("PENDING", GatewayPaymentState.Pending)]
+    [InlineData("DECLINED", GatewayPaymentState.Declined)]
+    [InlineData("FAILED", GatewayPaymentState.Declined)]
+    [InlineData("REFUNDED", GatewayPaymentState.Pending)]
+    [InlineData("PARTIALLY_REFUNDED", GatewayPaymentState.Paid)]
+    [InlineData("SOMETHING_NEW", GatewayPaymentState.Pending)]
+    public async Task GetStatusAsync_MapsTheCaptureStatus(string captureStatus, GatewayPaymentState expected)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured(captureStatus));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(expected, result.State);
+        Assert.Equal(expected == GatewayPaymentState.Paid, result.TransactionId is not null);
+    }
+
+    /// <summary>A completed order with no capture in it is never reported as paid.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_NeverCallsACompletedOrderWithoutACapturePaid()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("COMPLETED"));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+    }
+
+    /// <summary>The captured amount and currency are reported in the host's units so it can compare them with the invoice.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_ReportsAWholeUnitCurrencyInMinorUnits()
+    {
+        var harness = new GatewayHarness(new Dictionary<string, string?> { [PayPalConfigKeys.Currency] = "JPY" });
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured(value: "1500", currency: "JPY"));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(1500L, result.AmountMinor);
+        Assert.Equal("392", result.Currency);
+    }
+
+    /// <summary>An order PayPal does not know is declined, as a session that never completed.</summary>
+    /// <param name="status">The HTTP status PayPal answers.</param>
+    /// <param name="name">The error name PayPal answers.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "RESOURCE_NOT_FOUND")]
+    [InlineData(HttpStatusCode.BadRequest, "INVALID_RESOURCE_ID")]
+    public async Task GetStatusAsync_IsDeclinedForAnUnknownOrder(HttpStatusCode status, string name)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, status, PayPalSamples.Error(name));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Declined, result.State);
+    }
+
+    /// <summary>A PayPal outage is raised, not read as a decline, so the host asks again later.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_RaisesAnOutage()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.ServiceUnavailable, "<html>down</html>");
+
+        var ex = await Assert.ThrowsAsync<PayPalApiException>(() => harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None));
+
+        Assert.Equal(503, ex.HttpStatus);
+        Assert.Null(ex.ErrorName);
+    }
+
+    /// <summary>The access token is requested once and reused by every later call of the same gateway, not fetched per call.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_ReusesTheAccessTokenAcrossCalls()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("CREATED"));
+
+        await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+        await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+        await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, "/v1/oauth2/token"));
+        Assert.Equal(3, harness.Handler.Count(HttpMethod.Get, PayPalSamples.OrderPath));
+    }
+
+    /// <summary>An order id with path characters cannot change which resource is read.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_EscapesTheOrderIdInThePath()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, "/v2/checkout/orders/..%2F..%2Fv1%2Fsecret", HttpStatusCode.NotFound, PayPalSamples.Error("RESOURCE_NOT_FOUND"));
+
+        var result = await harness.Gateway.GetStatusAsync("../../v1/secret", CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Declined, result.State);
+        Assert.DoesNotContain(harness.Handler.Requests, r => r.Path.Contains("/v1/secret", StringComparison.Ordinal));
+    }
+}

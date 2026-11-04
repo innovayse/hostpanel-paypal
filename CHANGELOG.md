@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to this plugin are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the plugin follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Changed
+
+- Built on `Hostpanel.Sdk` 3.0.0 (the package was `Innovayse.SDK`): the package pin, the usings and the docs follow the rename. A plugin built on this does not load on a host that ships SDK 2.x.
+
+### Added
+
+- `RefundAsync(RefundInstruction)`: the host's `RefundId` is sent to PayPal as the `PayPal-Request-Id`, so a retried refund cannot refund twice. A capture already refunded in full is still found on this overload, so the retry reaches PayPal with the same id.
+- The webhook is received through `IPluginEndpoints` on the callback route `/api/plugins/paypal/callback/webhook` (`api.callbacks` and the `endpoints` capability in `plugin.json`): PayPal's signature verification over the raw body, redelivery dropped, plain text `200`, `400` or `500`.
+- A commented local source line in `nuget.config` for development against an unreleased SDK build.
+- Documented that the plugin has no `IPaymentCancelPlugin`: PayPal cannot void an order that was not captured.
+
+## [1.0.0]
+
+The first release; the version in `plugin.json` and the project is 1.0.0, and the release tag is `v1.0.0`.
+
+### Added
+
+- PayPal payment gateway plugin built against `Innovayse.SDK` 2.0.0, manifest version 2.
+- Payments through PayPal Orders v2 with immediate capture, idempotent order creation, and capture of an approved order when
+  the host reads the status.
+- Full and partial refunds of the captured payment.
+- Typed settings: client id, client secret (secret), mode (sandbox or live), currency, webhook id, brand name, with English,
+  Russian and Armenian texts and the PayPal origins in `externalOrigins`.
+- Webhook delivery verification through PayPal's verify-webhook-signature API, and a parser for the capture events.
+  The SDK offers no public inbound route yet, so the host cannot deliver webhooks to the plugin; see the README.
+- Unit tests over a fake HTTP handler, signed release workflow.
+
+### Changed
+
+- The code is organised in three layers (Domain, Application, Infrastructure) under the namespace
+  `Innovayse.Hostpanel.Plugins.PayPal`, and the manifest entry point names the new type. The plugin is published by Innovayse,
+  the manifest author is Innovayse and the repository is proprietary.
+- Central package versions with the SDK pinned to exactly `[2.0.0]`, the shared `.editorconfig`, a layer architecture test,
+  the house rules in `rules/`, `ci.yml` and a `release.yml` that signs with a signer pinned by `HOSTPANEL_SIGNER_REF`.
+- The release builds and stages the plugin in the job that has no secret, builds the signer before the key exists, gives the
+  key to the signing step only, refuses a signer ref that is not a full commit SHA before it checks anything out, signs only a
+  commit that is an ancestor of `main`, and prints the public key in the release notes and the run summary.
+- The OAuth access token is requested once per gateway and reused until it expires, not once per call.
+- The create-order idempotency key is a digest of the order number, amount, currency and return address, so a long order
+  number is never cut into a collision and a changed request never gets an earlier order back.
+- The return address must be an absolute `https` address.
+- A fully refunded capture is reported as pending, and a refund or reversal webhook implies no state, instead of declined.
+- `custom_id` is cut to PayPal's 255 character limit; a delivery's text form hides its headers and body; vendor types that
+  the host does not need are internal.

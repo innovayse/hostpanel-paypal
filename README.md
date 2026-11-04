@@ -1,0 +1,180 @@
+# Hostpanel PayPal plugin
+
+A payment gateway plugin for [Hostpanel](https://github.com/innovayse/hostpanel), published by Innovayse. Clients pay an invoice on PayPal's own
+checkout page; the plugin captures the payment, reports its state to the host and refunds it on request. It is an
+external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
+
+- Plugin id: `paypal`, type `Payment`, manifest version 2.
+- SDK: `Hostpanel.Sdk` **3.0.0** from nuget.org, pinned in `Directory.Packages.props`.
+- Target: `net8.0`.
+- License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
+
+## What it does
+
+| Host operation | PayPal API | Notes |
+|---|---|---|
+| Start a payment | `POST /v2/checkout/orders` | Intent `CAPTURE`, one purchase unit, `PAY_NOW`. The payer is redirected to the `payer-action` link (or `approve` for older answers). Only a `paypal.com` address is ever returned to the host. The return address must be an absolute `https` address. The idempotency key is a digest of the order number, amount, currency and return address, so a retry cannot create a second order and a changed request never gets an earlier order back. The OAuth access token is requested once and reused until it expires. |
+| Read the status | `GET /v2/checkout/orders/{id}` | Pending until the payer approves. **An approved order is captured here** (`POST .../capture`, idempotent per order), because the host only polls and an approved order moves no money until it is captured. A completed capture is `Paid` with the capture id as transaction id and the captured amount and currency, which the host compares with the invoice. |
+| Refund | `GET` order, then `POST /v2/payments/captures/{id}/refund` | Full or partial, in the capture's currency. The host's refund id is the `PayPal-Request-Id`, so a retry cannot refund twice (see "Refunds and cancelling"). A `FAILED` or `CANCELLED` refund is raised, never reported as done. A `PENDING` refund is accepted. |
+| Receive a webhook | `POST /v1/notifications/verify-webhook-signature` | Delivered by the host to the plugin's callback route; see "Webhooks" below. |
+
+Status mapping: order `COMPLETED` with capture `COMPLETED` or `PARTIALLY_REFUNDED` is paid; capture `PENDING` and every
+unfinished or unknown status is pending; `VOIDED` orders and `DECLINED` or `FAILED` captures are declined.
+A fully `REFUNDED` capture is pending, not declined: the SDK has no refunded state, and declined would tell the host the session is dead so another payment may open against money that was taken and returned. An unknown status can never count as paid. An order id PayPal does not know is declined; a PayPal outage is raised so
+the host asks again.
+
+Amounts: the host's minor units are converted with the currency's ISO 4217 exponent. HUF and TWD take whole units only
+on PayPal, so an amount with a fraction there is refused instead of rounded into a different charge.
+
+## Settings
+
+Configured on the Integrations page after installing the plugin.
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `client_id` | text | yes | Client id of the REST app from the PayPal developer dashboard. |
+| `client_secret` | secret | yes | Secret of the same app. Stored encrypted by the host and never logged. |
+| `mode` | select: `sandbox`, `live` | yes | Environment. An empty value means sandbox; any other value is refused, so a typo cannot reach live money. |
+| `currency` | select (24 PayPal currencies) | yes | The one currency the plugin charges in. The host offers PayPal only for invoices in this currency. |
+| `webhook_id` | text | no | Id of the webhook registered with PayPal; needed only to verify webhook deliveries. |
+| `brand_name` | text | no | Name shown on the PayPal checkout page. |
+
+Use sandbox credentials while the mode is `sandbox` and live credentials with `live`; PayPal issues separate apps for each.
+
+## Webhooks
+
+The plugin declares one callback route in `plugin.json` (`api.callbacks`, with the `endpoints` capability) and receives it
+through `IPluginEndpoints`. In the PayPal developer dashboard add a webhook to the REST app with this URL, replacing the
+host name with your panel's, subscribe it to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
+`PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`, and paste the webhook id PayPal shows
+into the `webhook_id` setting:
+
+```text
+https://<your panel>/api/plugins/paypal/callback/webhook
+```
+
+(`/api/plugins/{id}/callback/<path>`, with the plugin id `paypal` and the path `/webhook`.)
+
+What the plugin does with a delivery:
+
+- It sends the five `PAYPAL-*` headers (read without regard to case) and the unmodified body to
+  `/v1/notifications/verify-webhook-signature` together with the webhook id, and only `verification_status: SUCCESS`
+  counts. Missing headers, a certificate URL that is not an `https` PayPal address, a body that is not JSON and every other
+  answer are rejections, answered `400` as plain text. The event is written into the verify request byte for byte as
+  received, because PayPal checks the signature against those bytes. With no `webhook_id` saved every delivery is answered
+  `400`.
+- When PayPal cannot be asked (an outage, a credential problem) the delivery is neither confirmed nor rejected, so the
+  answer is `500` and PayPal sends it again.
+- A confirmed event is recorded once in the plugin store under its event id, with the event type and the payment state it
+  implies. A redelivery of the same event is answered `200` and changes nothing.
+- An event type the plugin does not act on is answered `200`, so PayPal does not keep retrying it.
+- The SDK gives a callback no way to settle a payment, so the webhook never decides a payment's state. Payments settle
+  through `GetStatusAsync`, which the host's reconciliation polls and which always reads PayPal's own state.
+
+`PayPalPaymentGateway.HandleWebhookAsync(PayPalWebhookDelivery, ct)` is the verification the endpoint uses; it returns the
+verification result and the parsed event (type, event id, capture id, order id and the payment state the event implies).
+
+## Refunds and cancelling
+
+The host calls `RefundAsync(RefundInstruction)`. Its `RefundId` is sent to PayPal as the `PayPal-Request-Id`
+(`hostpanel-refund-<RefundId>`), so a retried refund returns the first refund instead of making a second one. A retry of a
+refund that already took the whole capture still reaches PayPal with the same id, so it gets the first answer back. The
+overload without a refund id keeps a fresh request id on every call.
+
+The plugin does not implement `IPaymentCancelPlugin`. Orders are created with the `CAPTURE` intent, and PayPal has no void
+for an order that was not captured; a void exists only for an authorization, which this plugin never makes. An order the
+payer never approves lapses on PayPal's side without a call, and an order that was captured is undone by a refund. The host
+therefore never asks this plugin to cancel.
+
+## Install
+
+1. Download the signed ZIP from the release page and check it against the `.sha256` file.
+2. Add the public key of the release to the host: `PluginSigning__OperatorKeys__0__KeyId` and
+   `PluginSigning__OperatorKeys__0__PublicKey` (the key id and public key are printed in the release job summary). A package
+   signed with an unknown key is refused with `PLUGIN_SIGNATURE_KEY_UNKNOWN`.
+3. In Hostpanel open Settings, Plugin Manager, Install Plugin and upload the ZIP. Restart from the banner.
+4. Open Integrations, the PayPal card, enter the credentials, choose sandbox first, save and enable.
+
+## Testing against the sandbox
+
+Needs a PayPal developer account with a sandbox REST app and a sandbox personal (buyer) account. Set `mode` to `sandbox`,
+create an invoice in the configured currency, pay it with the sandbox buyer, return to the panel, and check that the invoice
+is paid and the Gateway Transaction Log shows the capture id. Then refund from the admin invoice and check the refund in the
+sandbox dashboard.
+
+## Development
+
+```bash
+dotnet restore Innovayse.Hostpanel.Plugins.PayPal.sln
+dotnet build Innovayse.Hostpanel.Plugins.PayPal.sln -c Release
+dotnet test Innovayse.Hostpanel.Plugins.PayPal.sln -c Release
+```
+
+The tests run against a fake HTTP handler that answers canned PayPal JSON, so they need no network and no credentials.
+They cover the request bodies and headers, the redirect, the status mapping, capture, refunds, authentication and token
+reuse, configuration, webhook verification, the layer rules, and that `plugin.json` reads as the SDK manifest, names the
+entry point and declares exactly the settings the code reads.
+
+Layout:
+
+```
+src/Innovayse.Hostpanel.Plugins.PayPal/
+  Domain/            currencies, locales, status words, order and webhook value types, enums
+  Application/       PayPalPaymentGateway (the entry point), status mapping, Interfaces/IPayPalApi (the port)
+  Infrastructure/    PayPalApiClient, request bodies, endpoints, Dtos/ (PayPal JSON), Configuration/, Exceptions/, Webhooks/
+  plugin.json        the manifest shipped in the package
+  assets/icon.svg    the plugin icon named by "icon" in plugin.json (plain SVG, no script or external reference)
+tests/Innovayse.Hostpanel.Plugins.PayPal.Tests/   mirrors src/, plus Architecture/ and Support/
+rules/                                            the house rules for this repository (start with rules/README.md)
+.github/workflows/                                ci.yml, release.yml
+```
+
+See `CONTRIBUTING.md` and `rules/`. In short: XML documentation on every type and member including private ones and tests,
+braces on every block, one type per file, closed value sets are enums, and a secret is never logged or put in an exception
+message.
+
+## Signing and release
+
+The package is signed with an Ed25519 key that belongs to Innovayse. The private key exists only as a secret of the
+protected `release` environment of this repository; it is never in the repository, in a log or on a branch workflow.
+
+1. Raise `<Version>` in `src/Innovayse.Hostpanel.Plugins.PayPal/Innovayse.Hostpanel.Plugins.PayPal.csproj` and `version` in
+   `plugin.json` to the same number, and add a `CHANGELOG.md` entry.
+2. Merge to `main` once `ci.yml` (build with warnings as errors, tests, package check) is green.
+3. Create the tag `vX.Y.Z` on the merged commit and push the tag. `release.yml` checks that the tag, the project version
+   and the manifest version agree, builds and tests, then waits for a reviewer to approve the `release` environment.
+4. After approval it stages exactly `Innovayse.Hostpanel.Plugins.PayPal.dll`, `plugin.json` and `assets/icon.svg` (no SDK or host assembly), signs the folder with the Hostpanel
+   `PluginSigner`, zips it as `hostpanel-paypal-X.Y.Z.zip` and publishes a GitHub release with the zip and its SHA-256.
+
+One-time setup by the repository owner:
+
+1. Generate a key outside any git working tree and keep it offline: in a Hostpanel checkout run
+   `dotnet run --project backend/tools/Innovayse.Hostpanel.PluginSigner -- keygen paypal.key`. Publish the printed public key
+   and choose a key id.
+2. Create the environment `release` (Settings, Environments) with required reviewers and deployment tags limited to `v*`.
+   Add the environment secrets `PLUGIN_SIGNING_KEY` (the content of the key file) and `PLUGIN_SIGNING_KEY_ID`.
+3. Add the repository variable `HOSTPANEL_SIGNER_REF`: the full commit SHA of the public Hostpanel repository the signer is
+   built from. A commit, never a branch, so the tool that touches the key cannot change under a release.
+
+A signature does not block a downgrade: to revoke a bad release, remove its public key from `PluginSigning:OperatorKeys`.
+
+## Assumptions to verify in the sandbox
+
+The behaviour below follows PayPal's published REST documentation and has been tested only against canned answers. Confirm it
+with a sandbox REST app and a sandbox buyer account before going live:
+
+- The create-order answer carries a `payer-action` link (or `approve`) on a `paypal.com` host.
+- An approved order is captured by the capture call with `Prefer: return=representation`, and the order's `purchase_units`
+  then carry the capture with status `COMPLETED`.
+- A repeated capture of an already captured order answers `ORDER_ALREADY_CAPTURED` and a read then returns the capture.
+- `INSTRUMENT_DECLINED` on capture means the payer's funding source was declined.
+- A refund is accepted in the capture's own currency, including a partial one.
+- The webhook verification request accepts the event body byte for byte and answers `SUCCESS` for a genuine delivery.
+
+## Security
+
+- The client secret is a `Secret` setting, kept out of logs, exception messages and `ToString`.
+- Responses from PayPal are never copied into errors: a failure carries the operation, the HTTP status, PayPal's error name
+  and its debug id only.
+- PayPal order and capture ids are escaped before they are put in a path.
+- Report vulnerabilities privately to Innovayse; do not open a public issue with credentials in it.

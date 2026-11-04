@@ -1,0 +1,67 @@
+namespace Innovayse.Hostpanel.Plugins.PayPal.Tests.Support;
+
+/// <summary>JSON documents shaped like PayPal's answers, built from the field names of its Orders v2 and Payments v2 APIs.</summary>
+internal static class PayPalSamples
+{
+    /// <summary>The order id used by the samples.</summary>
+    public const string OrderId = "5O190127TN364715T";
+
+    /// <summary>The capture id used by the samples.</summary>
+    public const string CaptureId = "3C679366HH908993F";
+
+    /// <summary>The path of the sample order.</summary>
+    public const string OrderPath = "/v2/checkout/orders/" + OrderId;
+
+    /// <summary>The path that captures the sample order.</summary>
+    public const string CapturePath = OrderPath + "/capture";
+
+    /// <summary>The path that refunds the sample capture.</summary>
+    public const string RefundPath = "/v2/payments/captures/" + CaptureId + "/refund";
+
+    /// <summary>An access token answer.</summary>
+    public const string Token = """{"scope":"https://uri.paypal.com/services/payments/payment","access_token":"tok-1","token_type":"Bearer","app_id":"APP-1","expires_in":32400,"nonce":"n"}""";
+
+    /// <summary>Builds the answer to creating an order that waits for the payer.</summary>
+    /// <param name="relation">The relation of the link that carries the PayPal page, <c>payer-action</c> or <c>approve</c>.</param>
+    /// <param name="href">The address of that link.</param>
+    /// <returns>The JSON.</returns>
+    public static string Created(string relation = "payer-action", string href = "https://www.sandbox.paypal.com/checkoutnow?token=" + OrderId)
+    {
+        return $$$"""
+            {"id":"{{{OrderId}}}","status":"PAYER_ACTION_REQUIRED","links":[
+              {"href":"https://api-m.sandbox.paypal.com/v2/checkout/orders/{{{OrderId}}}","rel":"self","method":"GET"},
+              {"href":"{{{href}}}","rel":"{{{relation}}}","method":"GET"}]}
+            """;
+    }
+
+    /// <summary>Builds an order that has no capture yet.</summary>
+    /// <param name="status">The order status word.</param>
+    /// <returns>The JSON.</returns>
+    public static string Order(string status)
+    {
+        return $$$"""{"id":"{{{OrderId}}}","status":"{{{status}}}","purchase_units":[{"reference_id":"default"}]}""";
+    }
+
+    /// <summary>Builds a captured order.</summary>
+    /// <param name="captureStatus">The capture status word.</param>
+    /// <param name="value">The captured value as decimal text.</param>
+    /// <param name="currency">The alphabetic currency code.</param>
+    /// <param name="orderStatus">The order status word.</param>
+    /// <returns>The JSON.</returns>
+    public static string Captured(string captureStatus = "COMPLETED", string value = "10.50", string currency = "USD", string orderStatus = "COMPLETED")
+    {
+        return $$$"""
+            {"id":"{{{OrderId}}}","status":"{{{orderStatus}}}","purchase_units":[{"reference_id":"default","payments":{"captures":[
+              {"id":"{{{CaptureId}}}","status":"{{{captureStatus}}}","amount":{"currency_code":"{{{currency}}}","value":"{{{value}}}"}}]}}]}
+            """;
+    }
+
+    /// <summary>Builds a PayPal error body.</summary>
+    /// <param name="name">The error name.</param>
+    /// <param name="debugId">The debug id.</param>
+    /// <returns>The JSON, including a message the plugin must not repeat.</returns>
+    public static string Error(string name, string debugId = "dbg-123")
+    {
+        return $$$"""{"name":"{{{name}}}","message":"SECRET-DETAIL-THAT-MUST-NOT-LEAK","debug_id":"{{{debugId}}}","details":[]}""";
+    }
+}

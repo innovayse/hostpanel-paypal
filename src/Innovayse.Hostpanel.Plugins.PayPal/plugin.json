@@ -1,0 +1,148 @@
+{
+  "manifestVersion": 2,
+  "id": "paypal",
+  "name": "PayPal",
+  "version": "1.0.0",
+  "author": "Innovayse",
+  "description": "Card and wallet payments through PayPal checkout, with refunds and webhook signature verification.",
+  "type": "Payment",
+  "category": "Payment Gateways",
+  "color": "#009cde",
+  "icon": "assets/icon.svg",
+  "entryPoint": "Innovayse.Hostpanel.Plugins.PayPal.Application.PayPalPaymentGateway",
+  "sdkVersion": "1.0",
+  "showInIntegrations": true,
+  "integrationsCategory": "Payment Gateways",
+  "capabilities": [
+    "endpoints"
+  ],
+  "api": {
+    "callbacks": [
+      { "method": "post", "path": "/webhook" }
+    ]
+  },
+  "externalOrigins": [
+    "https://www.paypal.com",
+    "https://www.sandbox.paypal.com"
+  ],
+  "settings": [
+    {
+      "key": "client_id",
+      "label": "setting.clientId",
+      "type": "text",
+      "required": true,
+      "description": "setting.clientId.help"
+    },
+    {
+      "key": "client_secret",
+      "label": "setting.clientSecret",
+      "type": "secret",
+      "required": true,
+      "description": "setting.clientSecret.help"
+    },
+    {
+      "key": "mode",
+      "label": "setting.mode",
+      "type": "select",
+      "required": true,
+      "default": "sandbox",
+      "description": "setting.mode.help",
+      "options": [
+        { "value": "sandbox", "label": "Sandbox (test)" },
+        { "value": "live", "label": "Live (real money)" }
+      ]
+    },
+    {
+      "key": "currency",
+      "label": "setting.currency",
+      "type": "select",
+      "required": true,
+      "default": "USD",
+      "description": "setting.currency.help",
+      "options": [
+        { "value": "AUD", "label": "AUD" },
+        { "value": "BRL", "label": "BRL" },
+        { "value": "CAD", "label": "CAD" },
+        { "value": "CNY", "label": "CNY" },
+        { "value": "CZK", "label": "CZK" },
+        { "value": "DKK", "label": "DKK" },
+        { "value": "EUR", "label": "EUR" },
+        { "value": "GBP", "label": "GBP" },
+        { "value": "HKD", "label": "HKD" },
+        { "value": "HUF", "label": "HUF" },
+        { "value": "ILS", "label": "ILS" },
+        { "value": "JPY", "label": "JPY" },
+        { "value": "MXN", "label": "MXN" },
+        { "value": "MYR", "label": "MYR" },
+        { "value": "NOK", "label": "NOK" },
+        { "value": "NZD", "label": "NZD" },
+        { "value": "PHP", "label": "PHP" },
+        { "value": "PLN", "label": "PLN" },
+        { "value": "SEK", "label": "SEK" },
+        { "value": "SGD", "label": "SGD" },
+        { "value": "CHF", "label": "CHF" },
+        { "value": "THB", "label": "THB" },
+        { "value": "TWD", "label": "TWD" },
+        { "value": "USD", "label": "USD" }
+      ]
+    },
+    {
+      "key": "webhook_id",
+      "label": "setting.webhookId",
+      "type": "text",
+      "required": false,
+      "description": "setting.webhookId.help"
+    },
+    {
+      "key": "brand_name",
+      "label": "setting.brandName",
+      "type": "text",
+      "required": false,
+      "description": "setting.brandName.help"
+    }
+  ],
+  "locales": {
+    "en": {
+      "setting.clientId": "Client ID",
+      "setting.clientId.help": "The client id of the REST app created in the PayPal developer dashboard. Use the sandbox app while the mode is Sandbox.",
+      "setting.clientSecret": "Client secret",
+      "setting.clientSecret.help": "The secret of the same REST app.",
+      "setting.mode": "Mode",
+      "setting.mode.help": "Sandbox sends every call to PayPal's test environment and moves no money. Switch to Live only with live credentials.",
+      "setting.currency": "Currency",
+      "setting.currency.help": "The one currency this plugin charges in. Invoices in any other currency are not offered PayPal.",
+      "setting.webhookId": "Webhook ID",
+      "setting.webhookId.help": "The id PayPal shows for the webhook you registered. Needed to verify the signature of a webhook delivery PayPal sends to /api/plugins/paypal/callback/webhook.",
+      "setting.brandName": "Brand name",
+      "setting.brandName.help": "The name shown on the PayPal checkout page. PayPal uses the business name of the account when empty."
+    },
+    "ru": {
+      "setting.clientId": "Client ID",
+      "setting.clientId.help": "Идентификатор клиента REST-приложения, созданного в панели разработчика PayPal. Пока выбран режим Sandbox, используйте приложение для песочницы.",
+      "setting.clientSecret": "Client secret",
+      "setting.clientSecret.help": "Секрет того же REST-приложения.",
+      "setting.mode": "Режим",
+      "setting.mode.help": "Sandbox отправляет все запросы в тестовую среду PayPal и не двигает деньги. Переключайтесь на Live только с боевыми ключами.",
+      "setting.currency": "Валюта",
+      "setting.currency.help": "Единственная валюта, в которой плагин принимает платежи. Счета в другой валюте не получают PayPal.",
+      "setting.webhookId": "Webhook ID",
+      "setting.webhookId.help": "Идентификатор, который PayPal показывает для зарегистрированного вебхука. Нужен для проверки подписи доставки вебхука, которую PayPal отправляет на /api/plugins/paypal/callback/webhook.",
+      "setting.brandName": "Название бренда",
+      "setting.brandName.help": "Название на странице оплаты PayPal. Если поле пустое, PayPal использует название бизнеса аккаунта."
+    },
+    "hy": {
+      "setting.clientId": "Client ID",
+      "setting.clientId.help": "PayPal-ի մշակողի վահանակում ստեղծված REST հավելվածի հաճախորդի նույնացուցիչը։ Sandbox ռեժիմում օգտագործեք փորձարկման հավելվածը։",
+      "setting.clientSecret": "Client secret",
+      "setting.clientSecret.help": "Նույն REST հավելվածի գաղտնիքը։",
+      "setting.mode": "Ռեժիմ",
+      "setting.mode.help": "Sandbox ռեժիմը բոլոր հարցումները ուղարկում է PayPal-ի փորձարկման միջավայր և գումար չի տեղափոխում։ Live անցեք միայն իրական բանալիներով։",
+      "setting.currency": "Արժույթ",
+      "setting.currency.help": "Միակ արժույթը, որով plugin-ը վճարում է ընդունում։ Այլ արժույթով հաշիվներին PayPal չի առաջարկվում։",
+      "setting.webhookId": "Webhook ID",
+      "setting.webhookId.help": "Այն նույնացուցիչը, որը PayPal-ը ցույց է տալիս ձեր գրանցած webhook-ի համար։ Պետք է PayPal-ի՝ /api/plugins/paypal/callback/webhook հասցեին ուղարկած webhook-ի ստորագրությունը ստուգելու համար։",
+      "setting.brandName": "Ապրանքանիշի անուն",
+      "setting.brandName.help": "PayPal-ի վճարման էջում ցուցադրվող անունը։ Դատարկ լինելու դեպքում PayPal-ը օգտագործում է հաշվի բիզնեսի անունը։"
+    }
+  }
+}

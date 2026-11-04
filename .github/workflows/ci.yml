@@ -1,0 +1,77 @@
+name: CI
+
+# Builds the plugin with every warning as an error (an undocumented member is one), runs the tests and stages the
+# package folder exactly as the release workflow would, minus the signature. It needs no secrets, which is also what
+# makes it safe to run on pull requests from forks.
+#
+# Third-party actions are pinned to a commit SHA with the version in a comment.
+
+on:
+  pull_request:
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_VERSION: "8.0.x"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  PROJECT_DIR: src/Innovayse.Hostpanel.Plugins.PayPal
+  SOLUTION: Innovayse.Hostpanel.Plugins.PayPal.sln
+
+jobs:
+  build:
+    name: Build, test and check the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore "$SOLUTION"
+
+      - name: Build (warnings are errors)
+        run: dotnet build "$SOLUTION" -c Release --no-restore -p:ContinuousIntegrationBuild=true
+
+      - name: Test
+        run: dotnet test "$SOLUTION" -c Release --no-build --logger "trx;LogFileName=results.trx"
+
+      - name: Check the package folder
+        run: |
+          set -eu
+          out="$PROJECT_DIR/bin/Release/net8.0"
+          mkdir -p dist/paypal
+          cp "$out/Innovayse.Hostpanel.Plugins.PayPal.dll" dist/paypal/
+          cp "$PROJECT_DIR/plugin.json" dist/paypal/
+          mkdir -p dist/paypal/assets
+          cp "$PROJECT_DIR/assets/icon.svg" dist/paypal/assets/
+          count=$(find dist/paypal -type f | wc -l)
+          if [ "$count" -ne 3 ]; then
+            echo "Expected exactly 3 files in the package folder, found $count."
+            exit 1
+          fi
+          if [ -e "$out/Hostpanel.Sdk.dll" ]; then
+            echo "Hostpanel.Sdk.dll must not be in the plugin output: the host provides it."
+            exit 1
+          fi
+          ls -l dist/paypal
+
+      - name: Upload the unsigned package folder
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: paypal-unsigned
+          path: dist/paypal
+          if-no-files-found: error
+          retention-days: 14

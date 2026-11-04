@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup>
+    <!-- The SDK package targets net8.0, so the plugin does too and loads in any later host. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12</LangVersion>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- A vulnerability advisory in a dependency is reported, but must not stop a release build on its own. -->
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <Company>Innovayse</Company>
+    <Authors>Innovayse</Authors>
+    <Copyright>Copyright (c) 2026 Innovayse</Copyright>
+    <RepositoryUrl>https://github.com/innovayse/hostpanel-paypal</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+</Project>

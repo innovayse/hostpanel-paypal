@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Innovayse.Hostpanel.Plugins.PayPal</AssemblyName>
+    <RootNamespace>Innovayse.Hostpanel.Plugins.PayPal</RootNamespace>
+    <Version>1.0.0</Version>
+    <Description>PayPal payment gateway plugin for Hostpanel: hosted checkout, capture, refunds and webhook signature verification.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- ExcludeAssets="runtime" keeps the SDK and the HTTP factory assemblies out of the plugin's own output: the host
+         already loads them, and a second copy breaks every cast (the host refuses such a package). -->
+    <PackageReference Include="Hostpanel.Sdk" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.Extensions.Http" ExcludeAssets="runtime" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="assets/icon.svg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Innovayse.Hostpanel.Plugins.PayPal.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>
