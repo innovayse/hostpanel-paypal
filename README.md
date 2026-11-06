@@ -1,5 +1,13 @@
 # Hostpanel PayPal plugin
 
+[Hostpanel](https://github.com/innovayse/hostpanel) |
+[Documentation](https://hostpanel.innovayse.com/docs/) |
+[Payment gateway guide](https://hostpanel.innovayse.com/docs/payments/gateways) |
+[PayPal on the plugin marketplace](https://plugins-hostpanel.innovayse.com/plugins/paypal) |
+[Discord](https://discord.gg/NfqTkyTgD)
+
+**Where to get it.** This plugin has its own page on the [plugin marketplace](https://plugins-hostpanel.innovayse.com/plugins/paypal). **Configuration.** The settings are listed below. For how payment gateways are set up and how online payments are confirmed, see the [payment gateway guide](https://hostpanel.innovayse.com/docs/payments/gateways) in the Hostpanel documentation.
+
 A payment gateway plugin for [Hostpanel](https://github.com/innovayse/hostpanel), published by Innovayse. Clients pay an invoice on PayPal's own
 checkout page; the plugin captures the payment, reports its state to the host and refunds it on request. It is an
 external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
@@ -88,9 +96,9 @@ therefore never asks this plugin to cancel.
 
 ## Install
 
-1. Download the signed ZIP from the release page and check it against the `.sha256` file.
+1. Download the signed ZIP from the plugin page on the [plugin marketplace](https://plugins-hostpanel.innovayse.com/plugins/paypal) and check it against the `.sha256` file.
 2. Add the public key of the release to the host: `PluginSigning__OperatorKeys__0__KeyId` and
-   `PluginSigning__OperatorKeys__0__PublicKey` (the key id and public key are printed in the release job summary). A package
+   `PluginSigning__OperatorKeys__0__PublicKey` (the key id and public key are published with the download). A package
    signed with an unknown key is refused with `PLUGIN_SIGNATURE_KEY_UNKNOWN`.
 3. In Hostpanel open Settings, Plugin Manager, Install Plugin and upload the ZIP. Restart from the banner.
 4. Open Integrations, the PayPal card, enter the credentials, choose sandbox first, save and enable.
