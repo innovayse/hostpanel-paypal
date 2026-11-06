@@ -1,5 +1,13 @@
 # Hostpanel PayPal plugin
 
+[Hostpanel](https://github.com/innovayse/hostpanel) |
+[Documentation](https://hostpanel.innovayse.com/docs/) |
+[Payment gateway guide](https://hostpanel.innovayse.com/docs/payments/gateways) |
+[PayPal on the plugin marketplace](https://plugins-hostpanel.innovayse.com/plugins/paypal) |
+[Discord](https://discord.gg/NfqTkyTgD)
+
+**Where to get it.** This plugin has its own page on the [plugin marketplace](https://plugins-hostpanel.innovayse.com/plugins/paypal). **Configuration.** The settings are listed below. For how payment gateways are set up and how online payments are confirmed, see the [payment gateway guide](https://hostpanel.innovayse.com/docs/payments/gateways) in the Hostpanel documentation.
+
 A payment gateway plugin for [Hostpanel](https://github.com/innovayse/hostpanel), published by Innovayse. Clients pay an invoice on PayPal's own
 checkout page; the plugin captures the payment, reports its state to the host and refunds it on request. It is an
 external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
