@@ -96,9 +96,9 @@ therefore never asks this plugin to cancel.
 
 ## Install
 
-1. Download the signed ZIP from the release page and check it against the `.sha256` file.
+1. Download the signed ZIP from the plugin page on the [plugin marketplace](https://plugins-hostpanel.innovayse.com/plugins/paypal) and check it against the `.sha256` file.
 2. Add the public key of the release to the host: `PluginSigning__OperatorKeys__0__KeyId` and
-   `PluginSigning__OperatorKeys__0__PublicKey` (the key id and public key are printed in the release job summary). A package
+   `PluginSigning__OperatorKeys__0__PublicKey` (the key id and public key are published with the download). A package
    signed with an unknown key is refused with `PLUGIN_SIGNATURE_KEY_UNKNOWN`.
 3. In Hostpanel open Settings, Plugin Manager, Install Plugin and upload the ZIP. Restart from the banner.
 4. Open Integrations, the PayPal card, enter the credentials, choose sandbox first, save and enable.
