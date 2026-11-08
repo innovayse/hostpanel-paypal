@@ -8,6 +8,7 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Changed
 
+- The plugin icon is now the official PayPal mark from the PayPal logo center instead of a single colour glyph.
 - Built on `Hostpanel.Sdk` 3.0.0 (the package was `Innovayse.SDK`): the package pin, the usings and the docs follow the rename. A plugin built on this does not load on a host that ships SDK 2.x.
 
 ### Added
