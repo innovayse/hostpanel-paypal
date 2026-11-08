@@ -57,9 +57,11 @@ jobs:
           cp "$PROJECT_DIR/plugin.json" dist/paypal/
           mkdir -p dist/paypal/assets
           cp "$PROJECT_DIR/assets/icon.svg" dist/paypal/assets/
+          mkdir -p dist/paypal/screenshots
+          cp screenshots/*.webp dist/paypal/screenshots/
           count=$(find dist/paypal -type f | wc -l)
-          if [ "$count" -ne 3 ]; then
-            echo "Expected exactly 3 files in the package folder, found $count."
+          if [ "$count" -ne 4 ]; then
+            echo "Expected exactly 4 files in the package folder, found $count."
             exit 1
           fi
           if [ -e "$out/Hostpanel.Sdk.dll" ]; then

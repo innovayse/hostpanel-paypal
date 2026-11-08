@@ -132,6 +132,8 @@ src/Innovayse.Hostpanel.Plugins.PayPal/
   Infrastructure/    PayPalApiClient, request bodies, endpoints, Dtos/ (PayPal JSON), Configuration/, Exceptions/, Webhooks/
   plugin.json        the manifest shipped in the package
   assets/icon.svg    the plugin icon named by "icon" in plugin.json (plain SVG, no script or external reference)
+screenshots/paypal-cover.webp   the cover image the marketplace shows (WebP, at most 2 MiB), shipped in the package
+design/paypal-cover.svg         the editable source of the cover image (not packaged)
 tests/Innovayse.Hostpanel.Plugins.PayPal.Tests/   mirrors src/, plus Architecture/ and Support/
 rules/                                            the house rules for this repository (start with rules/README.md)
 .github/workflows/                                ci.yml, release.yml
@@ -151,7 +153,7 @@ protected `release` environment of this repository; it is never in the repositor
 2. Merge to `main` once `ci.yml` (build with warnings as errors, tests, package check) is green.
 3. Create the tag `vX.Y.Z` on the merged commit and push the tag. `release.yml` checks that the tag, the project version
    and the manifest version agree, builds and tests, then waits for a reviewer to approve the `release` environment.
-4. After approval it stages exactly `Innovayse.Hostpanel.Plugins.PayPal.dll`, `plugin.json` and `assets/icon.svg` (no SDK or host assembly), signs the folder with the Hostpanel
+4. After approval it stages exactly `Innovayse.Hostpanel.Plugins.PayPal.dll`, `plugin.json`, `assets/icon.svg` and the `screenshots/` cover image (no SDK or host assembly), signs the folder with the Hostpanel
    `PluginSigner`, zips it as `hostpanel-paypal-X.Y.Z.zip` and publishes a GitHub release with the zip and its SHA-256.
 
 One-time setup by the repository owner:
