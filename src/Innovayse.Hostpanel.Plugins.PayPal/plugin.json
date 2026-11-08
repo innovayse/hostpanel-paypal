@@ -8,6 +8,7 @@
   "type": "Payment",
   "category": "Payment Gateways",
   "color": "#009cde",
+  "tags": ["payments", "wallet", "checkout", "paypal"],
   "icon": "assets/icon.svg",
   "entryPoint": "Innovayse.Hostpanel.Plugins.PayPal.Application.PayPalPaymentGateway",
   "sdkVersion": "1.0",
