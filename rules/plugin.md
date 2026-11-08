@@ -74,6 +74,8 @@ private key never enters this repository, a pull request or a developer machine.
    secrets `PLUGIN_SIGNING_KEY` (the base64 of the 32-byte private key) and
    `PLUGIN_SIGNING_KEY_ID`, zips `plugin.json`, the assembly and `plugin.sig`, and attaches the
    zip and its SHA-256 to a GitHub release.
+   The `publish` job then uploads that same zip, downloaded from the release, to the plugin
+   marketplace with `HOSTPANEL_PLUGINS_API_KEY`; a re-run reuses the release and never signs twice.
 5. Operators add the public key under the host's `PluginSigning:OperatorKeys` (key id and the
    base64 of the 32-byte public key), then upload the zip on the Plugins page.
 
