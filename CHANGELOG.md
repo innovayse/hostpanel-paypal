@@ -12,6 +12,7 @@ All notable changes to this plugin are documented here. The format follows
 
 ### Added
 
+- The release workflow uploads the signed package to the plugin marketplace after the GitHub release. It needs the `HOSTPANEL_PLUGINS_API_KEY` environment secret and the `HOSTPANEL_PLUGINS_API_URL` variable (organization or repository level, an `innovayse.com` https origin with no path, port or user info) and refuses to run without them. A re-run reuses the existing release and uploads its signed zip, treats an already published version as success only when the sha256 matches, and a manual run with a tag input retries just the upload.
 - Marketplace listing: `tags` in `plugin.json` (payments, wallet, checkout, paypal) and a cover image. The cover is `screenshots/paypal-cover.webp`, which the package carries in its `screenshots` folder so the marketplace shows it; its editable source is `design/paypal-cover.svg`. The package check and the release staging now include it, and `PluginListingTests` pins the tags and the image.
 - `RefundAsync(RefundInstruction)`: the host's `RefundId` is sent to PayPal as the `PayPal-Request-Id`, so a retried refund cannot refund twice. A capture already refunded in full is still found on this overload, so the retry reaches PayPal with the same id.
 - The webhook is received through `IPluginEndpoints` on the callback route `/api/plugins/paypal/callback/webhook` (`api.callbacks` and the `endpoints` capability in `plugin.json`): PayPal's signature verification over the raw body, redelivery dropped, plain text `200`, `400` or `500`.
