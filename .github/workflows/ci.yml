@@ -60,8 +60,8 @@ jobs:
           mkdir -p dist/paypal/screenshots
           cp screenshots/*.webp dist/paypal/screenshots/
           count=$(find dist/paypal -type f | wc -l)
-          if [ "$count" -ne 4 ]; then
-            echo "Expected exactly 4 files in the package folder, found $count."
+          if [ "$count" -ne "$((3 + $(ls screenshots/*.webp | wc -l)))" ]; then
+            echo "Expected the assembly, the manifest, the icon and the screenshots only, found $count files."
             exit 1
           fi
           if [ -e "$out/Hostpanel.Sdk.dll" ]; then
