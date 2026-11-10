@@ -45,7 +45,7 @@ compose itself. `Architecture/LayerDependencyTests` enforces this.
 - **Never carry the host's assemblies.** The SDK and the HTTP factory package are referenced with
   `ExcludeAssets="runtime"`: the host already loads them, and a second copy breaks every cast.
   The host also refuses a package holding an assembly it reserves. The package holds exactly
-  three files before signing: the plugin assembly, `plugin.json` and `assets/icon.svg` (the icon the manifest names).
+  the plugin assembly, `plugin.json`, `CHANGELOG.md`, `assets/icon.svg` (the icon the manifest names) and the `screenshots/` images before signing.
 - **Read settings through `IConfiguration` only**, through the keys in `*ConfigKeys`. The host
   hands the plugin a configuration containing its own settings and nothing else.
 - **Never log or report a credential, a token, a card detail or a vendor response body.**
@@ -65,7 +65,7 @@ An uploaded package carries a detached Ed25519 signature, `plugin.sig`, at its r
 verifies it at install and before load against the public keys its operator trusts. The
 private key never enters this repository, a pull request or a developer machine.
 
-1. Bump `<Version>` in the project file, `version` in `plugin.json`, and add a `CHANGELOG.md` entry.
+1. Bump `<Version>` in the project file, `version` in `plugin.json`, and add a `CHANGELOG.md` section headed `## [X.Y.Z]` with at least 10 characters of notes: the file ships inside the package, the marketplace shows that section as the release notes, and the release stops without it.
 2. Merge to `main`; `ci.yml` must be green (build with warnings as errors, tests, package check).
 3. Push the tag `vX.Y.Z`. `release.yml` verifies the tag equals the project and manifest versions,
    builds and tests, then stops at the protected `release` environment, which needs a reviewer.

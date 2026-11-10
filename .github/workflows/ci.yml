@@ -55,13 +55,14 @@ jobs:
           mkdir -p dist/paypal
           cp "$out/Innovayse.Hostpanel.Plugins.PayPal.dll" dist/paypal/
           cp "$PROJECT_DIR/plugin.json" dist/paypal/
+          cp CHANGELOG.md dist/paypal/
           mkdir -p dist/paypal/assets
           cp "$PROJECT_DIR/assets/icon.svg" dist/paypal/assets/
           mkdir -p dist/paypal/screenshots
           cp screenshots/*.webp dist/paypal/screenshots/
           count=$(find dist/paypal -type f | wc -l)
-          if [ "$count" -ne "$((3 + $(ls screenshots/*.webp | wc -l)))" ]; then
-            echo "Expected the assembly, the manifest, the icon and the screenshots only, found $count files."
+          if [ "$count" -ne "$((4 + $(ls screenshots/*.webp | wc -l)))" ]; then
+            echo "Expected the assembly, the manifest, the changelog, the icon and the screenshots only, found $count files."
             exit 1
           fi
           if [ -e "$out/Hostpanel.Sdk.dll" ]; then
