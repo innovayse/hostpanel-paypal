@@ -170,6 +170,115 @@ public class PayPalGetStatusTests
         Assert.Equal("392", result.Currency);
     }
 
+    /// <summary>A completed capture that lacks a known, positive amount is held as pending, never paid, so the host cannot be handed an unchecked sum.</summary>
+    /// <param name="value">The captured value, or <see langword="null"/> when PayPal states no amount.</param>
+    /// <param name="currency">The captured currency, or <see langword="null"/> when PayPal states no currency; an empty text keeps the amount and blanks only the currency.</param>
+    /// <param name="reason">A part of the reason the warning gives.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null, null, "captured currency")]
+    [InlineData(null, "USD", "captured currency")]
+    [InlineData("10.50", null, "captured currency")]
+    [InlineData("not-a-number", "USD", "captured amount")]
+    [InlineData("0.00", "USD", "captured amount")]
+    [InlineData("-10.50", "USD", "captured amount")]
+    [InlineData("10.50", "XXX", "captured currency")]
+    [InlineData("", "USD", "captured amount")]
+    [InlineData("10.505", "USD", "captured amount")]
+    [InlineData("99999999999999999999", "USD", "captured amount")]
+    [InlineData("10.50", "", "captured currency")]
+    public async Task GetStatusAsync_IsPendingWhenTheAmountOrCurrencyIsMissingOrUnknown(string? value, string? currency, string reason)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured(value: value, currency: currency));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.TransactionId);
+        Assert.Null(result.AmountMinor);
+        Assert.Null(result.Currency);
+        Assert.Single(
+            harness.Log.Messages,
+            message => message.Contains("held as pending", StringComparison.Ordinal) && message.Contains(reason, StringComparison.Ordinal));
+    }
+
+    /// <summary>A captured order whose capture has no id is held as pending with a warning, never paid.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_IsPendingWhenTheCaptureHasNoId()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured(captureId: null));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.TransactionId);
+        Assert.Single(harness.Log.Messages, message => message.Contains("held as pending", StringComparison.Ordinal));
+    }
+
+    /// <summary>A partly refunded capture without an amount is held as pending, like a completed one.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_IsPendingWhenAPartlyRefundedCaptureHasNoAmount()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured("PARTIALLY_REFUNDED", value: null, currency: null));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.AmountMinor);
+    }
+
+    /// <summary>The answer to capturing an approved order is held to the same rule: no amount means pending.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_IsPendingWhenTheCaptureAnswerHasNoAmount()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("APPROVED"));
+        harness.Handler.Reply(
+            HttpMethod.Post, PayPalSamples.CapturePath, HttpStatusCode.Created, PayPalSamples.Captured(value: null, currency: null));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.AmountMinor);
+        Assert.Single(harness.Log.Messages, message => message.Contains("held as pending", StringComparison.Ordinal));
+    }
+
+    /// <summary>A capture that PayPal reports with everything the host checks logs no warning.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_LogsNoWarningForAValidPaidCapture()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured());
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Paid, result.State);
+        Assert.DoesNotContain(harness.Log.Messages, message => message.Contains("held as pending", StringComparison.Ordinal));
+    }
+
+    /// <summary>A completed order whose id is not the one the host asked about is held as pending, never paid.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_IsPendingWhenTheOrderIdDiffersFromTheRequestedOne()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured(orderId: "9Z999999ZZ999999Z"));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.TransactionId);
+        Assert.Single(harness.Log.Messages, message => message.Contains("held as pending", StringComparison.Ordinal));
+    }
+
     /// <summary>An order PayPal does not know is declined, as a session that never completed.</summary>
     /// <param name="status">The HTTP status PayPal answers.</param>
     /// <param name="name">The error name PayPal answers.</param>

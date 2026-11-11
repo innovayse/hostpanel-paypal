@@ -2,7 +2,6 @@ using System.Net;
 using Innovayse.Hostpanel.Plugins.PayPal.Application;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Tests.Support;
 
@@ -37,8 +36,11 @@ internal sealed class GatewayHarness
 
         Handler.Reply(HttpMethod.Post, "/v1/oauth2/token", HttpStatusCode.OK, PayPalSamples.Token);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
-        Gateway = new PayPalPaymentGateway(configuration, NullLogger<PayPalPaymentGateway>.Instance, new HttpClient(Handler));
+        Gateway = new PayPalPaymentGateway(configuration, Log, new HttpClient(Handler));
     }
+
+    /// <summary>Gets the logger the gateway writes to; it keeps every line.</summary>
+    public RecordingLogger Log { get; } = new();
 
     /// <summary>Gets the fake PayPal the gateway talks to.</summary>
     public FakeHttpMessageHandler Handler { get; } = new();

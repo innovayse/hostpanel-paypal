@@ -84,7 +84,11 @@ internal static class PayPalCurrencies
     /// <summary>Reads PayPal's decimal text back into minor units.</summary>
     /// <param name="value">The value as PayPal wrote it; may be <see langword="null"/>.</param>
     /// <param name="currency">The currency the value is in.</param>
-    /// <returns>The amount in minor units, or <see langword="null"/> when the text is missing or not a number.</returns>
+    /// <returns>
+    /// The amount in minor units, or <see langword="null"/> when the text is missing, not a number, has more decimals than
+    /// the currency's minor unit (it is never rounded, a rounded sum is not the sum PayPal took) or does not fit a
+    /// <see cref="long"/>.
+    /// </returns>
     public static long? ToMinor(string? value, PayPalCurrency currency)
     {
         ArgumentNullException.ThrowIfNull(currency);
@@ -93,7 +97,14 @@ internal static class PayPalCurrencies
             return null;
         }
 
-        return (long)decimal.Round(major * Pow10(currency.MinorExponent), 0, MidpointRounding.AwayFromZero);
+        var scale = Pow10(currency.MinorExponent);
+        if (Math.Abs(major) > long.MaxValue / scale)
+        {
+            return null;
+        }
+
+        var minor = major * scale;
+        return minor == decimal.Truncate(minor) ? (long)minor : null;
     }
 
     /// <summary>Gets ten to the power of a small non-negative exponent as an exact decimal.</summary>

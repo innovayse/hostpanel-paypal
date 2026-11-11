@@ -178,7 +178,7 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
             }
         }
 
-        return PayPalOrderStatusMapper.Map(order);
+        return PayPalOrderStatusMapper.Map(order, gatewayOrderId, _logger);
     }
 
     /// <inheritdoc/>
