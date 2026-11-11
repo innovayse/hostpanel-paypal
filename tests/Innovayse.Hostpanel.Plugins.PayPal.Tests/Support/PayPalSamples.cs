@@ -44,24 +44,38 @@ internal static class PayPalSamples
 
     /// <summary>Builds a captured order.</summary>
     /// <param name="captureStatus">The capture status word.</param>
-    /// <param name="value">The captured value as decimal text, or <see langword="null"/> to leave the amount out.</param>
-    /// <param name="currency">The alphabetic currency code, or <see langword="null"/> to leave the amount out.</param>
+    /// <param name="value">
+    /// The captured value as decimal text. <see langword="null"/> leaves out the whole <c>amount</c> object, as does a null
+    /// <paramref name="currency"/>; an empty text keeps the object with an empty <c>value</c>.
+    /// </param>
+    /// <param name="currency">The alphabetic currency code; <see langword="null"/> leaves out the whole <c>amount</c> object.</param>
     /// <param name="orderStatus">The order status word.</param>
     /// <param name="orderId">The order id PayPal answers with.</param>
+    /// <param name="captureId">The capture id PayPal answers with; <see langword="null"/> leaves the <c>id</c> out of the capture.</param>
     /// <returns>The JSON.</returns>
     public static string Captured(
         string captureStatus = "COMPLETED",
         string? value = "10.50",
         string? currency = "USD",
         string orderStatus = "COMPLETED",
-        string orderId = OrderId)
+        string orderId = OrderId,
+        string? captureId = CaptureId)
     {
-        var amount = value is null || currency is null
-            ? string.Empty
-            : $$$""","amount":{"currency_code":"{{{currency}}}","value":"{{{value}}}"}""";
+        var members = new List<string>();
+        if (captureId is not null)
+        {
+            members.Add($"\"id\":\"{captureId}\"");
+        }
+
+        members.Add($"\"status\":\"{captureStatus}\"");
+        if (value is not null && currency is not null)
+        {
+            members.Add($"\"amount\":{{\"currency_code\":\"{currency}\",\"value\":\"{value}\"}}");
+        }
+
+        var capture = "{" + string.Join(",", members) + "}";
         return $$$"""
-            {"id":"{{{orderId}}}","status":"{{{orderStatus}}}","purchase_units":[{"reference_id":"default","payments":{"captures":[
-              {"id":"{{{CaptureId}}}","status":"{{{captureStatus}}}"{{{amount}}} }]}}]}
+            {"id":"{{{orderId}}}","status":"{{{orderStatus}}}","purchase_units":[{"reference_id":"default","payments":{"captures":[{{{capture}}}]}}]}
             """;
     }
 

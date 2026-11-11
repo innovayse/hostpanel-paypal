@@ -109,32 +109,40 @@ internal static class PayPalOrderStatusMapper
     private static GatewayPaymentStatus MapPaid(
         PayPalOrder order, PayPalCapture capture, string raw, string requestedOrderId, ILogger logger)
     {
-        var currency = PayPalCurrencies.FromAlpha(capture.CurrencyCode);
-        var amountMinor = currency is null ? null : PayPalCurrencies.ToMinor(capture.Value, currency);
-        string? reason = null;
         if (!string.Equals(order.Id, requestedOrderId, StringComparison.Ordinal))
         {
-            reason = OrderIdDiffers;
-        }
-        else if (string.IsNullOrEmpty(capture.Id))
-        {
-            reason = CaptureIdMissing;
-        }
-        else if (currency is null)
-        {
-            reason = CurrencyUnknown;
-        }
-        else if (amountMinor is not > 0)
-        {
-            reason = AmountNotPositive;
+            return Hold(raw, requestedOrderId, OrderIdDiffers, logger);
         }
 
-        if (reason is not null)
+        if (string.IsNullOrEmpty(capture.Id))
         {
-            logger.LogWarning("PayPal order {OrderId} is completed but is held as pending: {Reason}", requestedOrderId, reason);
-            return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, raw);
+            return Hold(raw, requestedOrderId, CaptureIdMissing, logger);
         }
 
-        return new GatewayPaymentStatus(GatewayPaymentState.Paid, capture.Id, raw, amountMinor, currency!.Numeric);
+        var currency = PayPalCurrencies.FromAlpha(capture.CurrencyCode);
+        if (currency is null)
+        {
+            return Hold(raw, requestedOrderId, CurrencyUnknown, logger);
+        }
+
+        var amountMinor = PayPalCurrencies.ToMinor(capture.Value, currency);
+        if (amountMinor is not > 0)
+        {
+            return Hold(raw, requestedOrderId, AmountNotPositive, logger);
+        }
+
+        return new GatewayPaymentStatus(GatewayPaymentState.Paid, capture.Id, raw, amountMinor, currency.Numeric);
+    }
+
+    /// <summary>Answers pending for a completed order that cannot be reported as paid, and logs why.</summary>
+    /// <param name="raw">The raw status text to report.</param>
+    /// <param name="requestedOrderId">The order id the host asked about.</param>
+    /// <param name="reason">The fixed reason, never text taken from PayPal's answer.</param>
+    /// <param name="logger">Where the warning is written.</param>
+    /// <returns>The pending status.</returns>
+    private static GatewayPaymentStatus Hold(string raw, string requestedOrderId, string reason, ILogger logger)
+    {
+        logger.LogWarning("PayPal order {OrderId} is completed but is held as pending: {Reason}", requestedOrderId, reason);
+        return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, raw);
     }
 }
