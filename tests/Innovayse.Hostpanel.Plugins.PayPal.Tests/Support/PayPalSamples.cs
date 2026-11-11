@@ -44,15 +44,24 @@ internal static class PayPalSamples
 
     /// <summary>Builds a captured order.</summary>
     /// <param name="captureStatus">The capture status word.</param>
-    /// <param name="value">The captured value as decimal text.</param>
-    /// <param name="currency">The alphabetic currency code.</param>
+    /// <param name="value">The captured value as decimal text, or <see langword="null"/> to leave the amount out.</param>
+    /// <param name="currency">The alphabetic currency code, or <see langword="null"/> to leave the amount out.</param>
     /// <param name="orderStatus">The order status word.</param>
+    /// <param name="orderId">The order id PayPal answers with.</param>
     /// <returns>The JSON.</returns>
-    public static string Captured(string captureStatus = "COMPLETED", string value = "10.50", string currency = "USD", string orderStatus = "COMPLETED")
+    public static string Captured(
+        string captureStatus = "COMPLETED",
+        string? value = "10.50",
+        string? currency = "USD",
+        string orderStatus = "COMPLETED",
+        string orderId = OrderId)
     {
+        var amount = value is null || currency is null
+            ? string.Empty
+            : $$$""","amount":{"currency_code":"{{{currency}}}","value":"{{{value}}}"}""";
         return $$$"""
-            {"id":"{{{OrderId}}}","status":"{{{orderStatus}}}","purchase_units":[{"reference_id":"default","payments":{"captures":[
-              {"id":"{{{CaptureId}}}","status":"{{{captureStatus}}}","amount":{"currency_code":"{{{currency}}}","value":"{{{value}}}"}}]}}]}
+            {"id":"{{{orderId}}}","status":"{{{orderStatus}}}","purchase_units":[{"reference_id":"default","payments":{"captures":[
+              {"id":"{{{CaptureId}}}","status":"{{{captureStatus}}}"{{{amount}}} }]}}]}
             """;
     }
 

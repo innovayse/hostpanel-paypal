@@ -6,6 +6,12 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-11-11
+
+### Fixed
+
+- A completed order is reported as paid only when PayPal states a positive captured amount in a currency the plugin settles in, the capture has an id and the order is the one the host asked about. Otherwise the payment stays pending and a warning is logged, so the host never settles an invoice on an amount or currency it cannot check.
+
 ## [1.0.2] - 2026-11-11
 
 ### Added

@@ -2,12 +2,25 @@ using Innovayse.Hostpanel.Plugins.PayPal.Domain;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain.Enums;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Payment;
+using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Application;
 
 /// <summary>Turns a PayPal order into the status the host understands.</summary>
 internal static class PayPalOrderStatusMapper
 {
+    /// <summary>The reason logged when the order PayPal returned is not the order the host asked about.</summary>
+    private const string OrderIdDiffers = "the order id differs from the requested one";
+
+    /// <summary>The reason logged when the completed capture has no id to use as the transaction id.</summary>
+    private const string CaptureIdMissing = "the capture has no id";
+
+    /// <summary>The reason logged when the capture's currency is missing or one PayPal does not settle in.</summary>
+    private const string CurrencyUnknown = "the captured currency is missing or unknown";
+
+    /// <summary>The reason logged when the capture's amount is missing, unreadable, zero or negative.</summary>
+    private const string AmountNotPositive = "the captured amount is missing or not positive";
+
     /// <summary>
     /// Maps an order. Only a completed order with a completed (or partly refunded) capture is paid; everything PayPal has not
     /// finished is pending, and a voided order or a denied or failed capture is declined. A fully refunded capture is
@@ -16,8 +29,13 @@ internal static class PayPalOrderStatusMapper
     /// an operator settles it.
     /// </summary>
     /// <param name="order">The order as PayPal reports it.</param>
-    /// <returns>The mapped status, with the capture id as transaction id and the captured amount when paid.</returns>
-    public static GatewayPaymentStatus Map(PayPalOrder order)
+    /// <param name="requestedOrderId">The order id the host asked about; a paid order must carry exactly this id.</param>
+    /// <param name="logger">Where a completed order that is held as pending is logged.</param>
+    /// <returns>
+    /// The mapped status, with the capture id as transaction id and the captured amount and currency when paid. A capture
+    /// without an id, a known currency or a positive amount, or an order whose id is not the requested one, is pending.
+    /// </returns>
+    public static GatewayPaymentStatus Map(PayPalOrder order, string requestedOrderId, ILogger logger)
     {
         var orderStatus = PayPalWire.Parse(order.Status, PayPalOrderStatus.Unknown);
         switch (orderStatus)
@@ -25,7 +43,7 @@ internal static class PayPalOrderStatusMapper
             case PayPalOrderStatus.Voided:
                 return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, order.Status);
             case PayPalOrderStatus.Completed:
-                return MapCompleted(order);
+                return MapCompleted(order, requestedOrderId, logger);
             default:
                 return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, order.Status);
         }
@@ -50,8 +68,10 @@ internal static class PayPalOrderStatusMapper
 
     /// <summary>Maps an order whose status is completed by the status of its capture.</summary>
     /// <param name="order">The completed order.</param>
+    /// <param name="requestedOrderId">The order id the host asked about.</param>
+    /// <param name="logger">Where a completed order that is held as pending is logged.</param>
     /// <returns>The mapped status.</returns>
-    private static GatewayPaymentStatus MapCompleted(PayPalOrder order)
+    private static GatewayPaymentStatus MapCompleted(PayPalOrder order, string requestedOrderId, ILogger logger)
     {
         var capture = order.Captures.LastOrDefault();
         if (capture is null)
@@ -65,18 +85,56 @@ internal static class PayPalOrderStatusMapper
         {
             case PayPalCaptureStatus.Completed:
             case PayPalCaptureStatus.PartiallyRefunded:
-                var currency = PayPalCurrencies.FromAlpha(capture.CurrencyCode);
-                return new GatewayPaymentStatus(
-                    GatewayPaymentState.Paid,
-                    capture.Id,
-                    raw,
-                    currency is null ? null : PayPalCurrencies.ToMinor(capture.Value, currency),
-                    currency?.Numeric);
+                return MapPaid(order, capture, raw, requestedOrderId, logger);
             case PayPalCaptureStatus.Declined:
             case PayPalCaptureStatus.Failed:
                 return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, raw);
             default:
                 return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, raw);
         }
+    }
+
+    /// <summary>
+    /// Maps a completed capture to paid, but only when PayPal states everything the host checks the payment against: the
+    /// order is the one asked about, the capture has an id, the currency is one PayPal settles in and the amount is positive.
+    /// The host skips its amount and currency check for a value that is missing, so a gap here would settle an invoice for any
+    /// sum. Anything less is pending with a warning, which credits nothing and keeps the payment open for an operator.
+    /// </summary>
+    /// <param name="order">The completed order.</param>
+    /// <param name="capture">The capture that completed it.</param>
+    /// <param name="raw">The raw status text to report.</param>
+    /// <param name="requestedOrderId">The order id the host asked about.</param>
+    /// <param name="logger">Where a held payment is logged.</param>
+    /// <returns>The paid status, or a pending one when something the host must check is missing.</returns>
+    private static GatewayPaymentStatus MapPaid(
+        PayPalOrder order, PayPalCapture capture, string raw, string requestedOrderId, ILogger logger)
+    {
+        var currency = PayPalCurrencies.FromAlpha(capture.CurrencyCode);
+        var amountMinor = currency is null ? null : PayPalCurrencies.ToMinor(capture.Value, currency);
+        string? reason = null;
+        if (!string.Equals(order.Id, requestedOrderId, StringComparison.Ordinal))
+        {
+            reason = OrderIdDiffers;
+        }
+        else if (string.IsNullOrEmpty(capture.Id))
+        {
+            reason = CaptureIdMissing;
+        }
+        else if (currency is null)
+        {
+            reason = CurrencyUnknown;
+        }
+        else if (amountMinor is not > 0)
+        {
+            reason = AmountNotPositive;
+        }
+
+        if (reason is not null)
+        {
+            logger.LogWarning("PayPal order {OrderId} is completed but is held as pending: {Reason}", requestedOrderId, reason);
+            return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, raw);
+        }
+
+        return new GatewayPaymentStatus(GatewayPaymentState.Paid, capture.Id, raw, amountMinor, currency!.Numeric);
     }
 }

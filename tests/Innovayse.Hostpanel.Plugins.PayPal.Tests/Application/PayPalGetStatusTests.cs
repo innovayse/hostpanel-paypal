@@ -170,6 +170,45 @@ public class PayPalGetStatusTests
         Assert.Equal("392", result.Currency);
     }
 
+    /// <summary>A completed capture that lacks a known, positive amount is held as pending, never paid, so the host cannot be handed an unchecked sum.</summary>
+    /// <param name="value">The captured value, or <see langword="null"/> when PayPal states no amount.</param>
+    /// <param name="currency">The captured currency, or <see langword="null"/> when PayPal states no currency.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(null, "USD")]
+    [InlineData("10.50", null)]
+    [InlineData("not-a-number", "USD")]
+    [InlineData("0.00", "USD")]
+    [InlineData("-10.50", "USD")]
+    [InlineData("10.50", "XXX")]
+    public async Task GetStatusAsync_IsPendingWhenTheAmountOrCurrencyIsMissingOrUnknown(string? value, string? currency)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured(value: value, currency: currency));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.TransactionId);
+        Assert.Null(result.AmountMinor);
+        Assert.Null(result.Currency);
+    }
+
+    /// <summary>A completed order whose id is not the one the host asked about is held as pending, never paid.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_IsPendingWhenTheOrderIdDiffersFromTheRequestedOne()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured(orderId: "9Z999999ZZ999999Z"));
+
+        var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.TransactionId);
+    }
+
     /// <summary>An order PayPal does not know is declined, as a session that never completed.</summary>
     /// <param name="status">The HTTP status PayPal answers.</param>
     /// <param name="name">The error name PayPal answers.</param>
