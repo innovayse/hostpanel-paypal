@@ -1,5 +1,5 @@
-using Microsoft.Extensions.Logging;
 using Innovayse.Hostpanel.Plugins.PayPal.Application;
+using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Tests.Support;
 
