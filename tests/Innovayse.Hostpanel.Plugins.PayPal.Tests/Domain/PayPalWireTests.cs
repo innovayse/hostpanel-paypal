@@ -27,6 +27,9 @@ public class PayPalWireTests
     [InlineData("SOMETHING_NEW")]
     [InlineData("2")]
     [InlineData("_")]
+    [InlineData("CREATED,APPROVED")]
+    [InlineData(" COMPLETED")]
+    [InlineData("COMPLETED ")]
     public void Parse_ReturnsUnknownForAnythingElse(string? raw)
     {
         Assert.Equal(PayPalOrderStatus.Unknown, PayPalWire.Parse(raw, PayPalOrderStatus.Unknown));
