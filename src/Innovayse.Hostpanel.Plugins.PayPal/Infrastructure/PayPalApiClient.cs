@@ -7,6 +7,7 @@ using Innovayse.Hostpanel.Plugins.PayPal.Domain.Webhooks;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Dtos;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Exceptions;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Microsoft.Extensions.Logging;
 
@@ -46,14 +47,23 @@ internal sealed class PayPalApiClient : IPayPalApi
     /// <summary>How long before its stated expiry a cached access token is replaced.</summary>
     private static readonly TimeSpan TokenSafetyMargin = TimeSpan.FromSeconds(60);
 
-    /// <summary>The longest one call to PayPal may take before it counts as a transport failure.</summary>
+    /// <summary>
+    /// The longest the headers, and then the body, of one call to PayPal may take before it counts as a transport
+    /// failure.
+    /// </summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>The most bytes of an answer that are read; a larger body counts as a transport failure.</summary>
+    private const int MaxBodyBytes = 1024 * 1024;
 
     /// <summary>How the JSON answers of PayPal are read: property names are given on the wire records.</summary>
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     /// <summary>HTTP client used for every call to PayPal.</summary>
     private readonly HttpClient _http;
+
+    /// <summary>Sends every request with a deadline and reads every answer with a size limit.</summary>
+    private readonly PluginHttp _plugin;
 
     /// <summary>The environment and the REST app credentials.</summary>
     private readonly PayPalClientOptions _options;
@@ -84,6 +94,7 @@ internal sealed class PayPalApiClient : IPayPalApi
         _options = options;
         _logger = logger;
         _time = time ?? TimeProvider.System;
+        _plugin = new PluginHttp(_time);
     }
 
     /// <inheritdoc/>
@@ -297,12 +308,12 @@ internal sealed class PayPalApiClient : IPayPalApi
     /// <exception cref="PayPalApiException">PayPal answered with a failure status, or could not be reached in time.</exception>
     private async Task<string> SendAsync(HttpRequestMessage request, string operation, CancellationToken ct)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(RequestTimeout);
         try
         {
-            using var response = await _http.SendAsync(request, timeout.Token);
-            var text = await response.Content.ReadAsStringAsync(timeout.Token);
+            using var response = await _plugin.SendAsync(_http, request, RequestTimeout, ct);
+            PluginHttp.EnsureFinalHost(response, request.RequestUri!);
+            var bytes = await _plugin.ReadBoundedAsync(response, MaxBodyBytes, RequestTimeout, ct);
+            var text = Encoding.UTF8.GetString(bytes);
             if (response.IsSuccessStatusCode)
             {
                 return text;
@@ -310,15 +321,11 @@ internal sealed class PayPalApiClient : IPayPalApi
 
             throw Failure(operation, (int)response.StatusCode, text);
         }
-        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        catch (PluginHttpException ex)
         {
-            // Only the timeout fired: the caller did not cancel.
-            _logger.LogWarning("PayPal {Operation} timed out", operation);
-            throw new PayPalApiException(operation, PayPalApiException.TransportFailure, null, null, ex);
-        }
-        catch (HttpRequestException ex)
-        {
-            _logger.LogWarning("PayPal {Operation} could not reach PayPal: {Reason}", operation, ex.GetType().Name);
+            // The one place a transport fault, a timeout, a foreign host or an oversized body becomes the plugin's
+            // own error.
+            _logger.LogWarning("PayPal {Operation} got no usable answer from PayPal: {Fault}", operation, ex.Fault);
             throw new PayPalApiException(operation, PayPalApiException.TransportFailure, null, null, ex);
         }
     }

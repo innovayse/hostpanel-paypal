@@ -1,4 +1,6 @@
 using System.Net;
+using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Http;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Configuration;
@@ -15,7 +17,7 @@ public class PayPalApiClientTests
     /// <param name="handler">The fake PayPal.</param>
     /// <param name="time">The clock, or <see langword="null"/> for the system clock.</param>
     /// <returns>The client.</returns>
-    private static PayPalApiClient CreateClient(FakeHttpMessageHandler handler, TimeProvider? time = null)
+    private static PayPalApiClient CreateClient(HttpMessageHandler handler, TimeProvider? time = null)
     {
         var options = new PayPalClientOptions(PayPalMode.Sandbox, GatewayHarness.ClientId, GatewayHarness.ClientSecret);
         return new PayPalApiClient(new HttpClient(handler), options, NullLogger.Instance, time);
@@ -129,6 +131,66 @@ public class PayPalApiClientTests
         var ex = await Assert.ThrowsAsync<PayPalApiException>(() => CreateClient(handler).GetOrderAsync(PayPalSamples.OrderId, CancellationToken.None));
 
         Assert.Equal(PayPalApiException.TransportFailure, ex.HttpStatus);
+    }
+
+    /// <summary>A refused or dropped connection is a transport failure that names no address.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetOrderAsync_ReportsADroppedConnectionAsATransportFailure()
+    {
+        var handler = new StubHttpMessageHandler(
+            _ => throw new HttpRequestException("connection refused by api-m.paypal.com"));
+
+        var ex = await Assert.ThrowsAsync<PayPalApiException>(
+            () => CreateClient(handler).GetOrderAsync(PayPalSamples.OrderId, CancellationToken.None));
+
+        Assert.Equal(PayPalApiException.TransportFailure, ex.HttpStatus);
+        Assert.DoesNotContain("api-m.paypal.com", ex.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>An answer larger than the limit is refused instead of being read into memory.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetOrderAsync_RefusesAnOversizedBody()
+    {
+        var handler = new StubHttpMessageHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            RequestMessage = request,
+            Content = new StringContent(new string('x', 2 * 1024 * 1024)),
+        });
+
+        var ex = await Assert.ThrowsAsync<PayPalApiException>(
+            () => CreateClient(handler).GetOrderAsync(PayPalSamples.OrderId, CancellationToken.None));
+
+        Assert.Equal(PayPalApiException.TransportFailure, ex.HttpStatus);
+        Assert.IsType<PluginHttpException>(ex.InnerException);
+        Assert.Equal(PluginHttpFault.TooLarge, ((PluginHttpException)ex.InnerException!).Fault);
+    }
+
+    /// <summary>An answer that came from another host than the one asked is refused.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetOrderAsync_RefusesAnAnswerFromAnotherHost()
+    {
+        var handler = new StubHttpMessageHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://elsewhere.example/v1/oauth2/token"),
+            Content = new StringContent(PayPalSamples.Token),
+        });
+
+        var ex = await Assert.ThrowsAsync<PayPalApiException>(
+            () => CreateClient(handler).GetOrderAsync(PayPalSamples.OrderId, CancellationToken.None));
+
+        Assert.Equal(PluginHttpFault.UnexpectedHost, ((PluginHttpException)ex.InnerException!).Fault);
+    }
+
+    /// <summary>A client that does not follow redirects, as the host gives it, passes the redirect contract.</summary>
+    /// <returns>A task that completes when the check has run.</returns>
+    [Fact]
+    public async Task HostClient_DoesNotFollowRedirects()
+    {
+        await PluginHttpContract.AssertRedirectIsNotFollowedAsync(
+            () => new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }));
     }
 
     /// <summary>The options describe themselves without the secret, so a log line cannot leak it.</summary>
