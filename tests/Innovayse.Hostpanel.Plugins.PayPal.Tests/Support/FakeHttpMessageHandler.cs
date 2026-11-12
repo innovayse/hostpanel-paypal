@@ -62,6 +62,8 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
         var reply = queue.Count > 1 ? queue.Dequeue() : queue.Peek();
         return new HttpResponseMessage(reply.Status)
         {
+            // A real handler names the request that was answered; the final host check reads it.
+            RequestMessage = request,
             Content = new StringContent(reply.Body, Encoding.UTF8, "application/json"),
         };
     }

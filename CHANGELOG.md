@@ -6,6 +6,17 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-11-12
+
+### Changed
+
+- Every call to PayPal now goes through `Hostpanel.Sdk` 3.7.0 `PluginHttp`: it sends with a deadline, checks that the answer came from the host the request was built for and reads the body with a size limit of 1 MiB. The hand written deadline and connection fault handling are gone. A refused or dropped connection, a timeout, an answer from another host and an oversized body all reach the caller as the same `PayPalApiException` with no HTTP status, and none of them names an address.
+- The `Hostpanel.Sdk` pin is raised from 3.1.0 to 3.7.0.
+
+### Added
+
+- Tests for a dropped connection, an oversized body and an answer from another host, and the `PluginHttpContract` redirect check.
+
 ## [1.0.4] - 2026-11-12
 
 ### Fixed
