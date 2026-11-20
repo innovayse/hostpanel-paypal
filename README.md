@@ -22,7 +22,9 @@ external plugin: a separate .NET class library that references only the publishe
 | Host operation | PayPal API | Notes |
 |---|---|---|
 | Start a payment | `POST /v2/checkout/orders` | Intent `CAPTURE`, one purchase unit, `PAY_NOW`. The payer is redirected to the `payer-action` link (or `approve` for older answers). Only a `paypal.com` address is ever returned to the host. The return address must be an absolute `https` address. The idempotency key is a digest of the order number, amount, currency and return address, so a retry cannot create a second order and a changed request never gets an earlier order back. The OAuth access token is requested once and reused until it expires. |
-| Read the status | `GET /v2/checkout/orders/{id}` | Pending until the payer approves. **An approved order is captured here** (`POST .../capture`, idempotent per order), because the host only polls and an approved order moves no money until it is captured. A completed capture is `Paid` with the capture id as transaction id and the captured amount and currency, which the host compares with the invoice. A capture without a positive amount, a currency PayPal settles in or an id, and an order whose id is not the one asked for, stay pending with a warning. |
+| Read the status | `GET /v2/checkout/orders/{id}` | Only reads, so it never moves money: pending until the payer approves, and an approved order stays pending until the return step captures it. A completed capture is `Paid` with the capture id as transaction id and the captured amount and currency, which the host compares with the invoice. A capture without a positive amount, a currency PayPal settles in or an id, and an order whose id is not the one asked for, stay pending with a warning. |
+| Capture on return | `GET` order, then `POST /v2/checkout/orders/{id}/capture` | `CompleteAsync` (`IPaymentReturnPlugin`, the `paymentReturn` capability) is the step that takes the money, called by the host when the payer comes back. An approved order is captured with a stable `PayPal-Request-Id`; one captured earlier, or captured meanwhile, is read and not captured twice; a funding source PayPal declines is `Declined`. The `token` and `PayerID` the payer's browser brings back are not read: the order captured is the one the host stored. |
+| Connection check | `POST /v1/oauth2/token` | `IPluginStatus` asks PayPal for a fresh access token with the saved credentials for the admin's Test connection: healthy when accepted and a webhook id is saved, degraded without a webhook id, unavailable when the credentials, the mode or PayPal fail. The report is a fixed sentence. |
 | Refund | `GET` order, then `POST /v2/payments/captures/{id}/refund` | Full or partial, in the capture's currency. The host's refund id is the `PayPal-Request-Id`, so a retry cannot refund twice (see "Refunds and cancelling"). A `FAILED` or `CANCELLED` refund is raised, never reported as done. A `PENDING` refund is accepted. |
 | Receive a webhook | `POST /v1/notifications/verify-webhook-signature` | Delivered by the host to the plugin's callback route; see "Webhooks" below. |
 
@@ -42,7 +44,7 @@ Configured on the Integrations page after installing the plugin.
 |---|---|---|---|
 | `client_id` | text | yes | Client id of the REST app from the PayPal developer dashboard. |
 | `client_secret` | secret | yes | Secret of the same app. Stored encrypted by the host and never logged. |
-| `mode` | select: `sandbox`, `live` | yes | Environment. An empty value means sandbox; any other value is refused, so a typo cannot reach live money. |
+| `mode` | select: `sandbox`, `live` | yes | Environment. An empty value is refused, and so is any other value: the plugin fails closed, so a blank setting never quietly means the test environment and a typo cannot reach live money. |
 | `currency` | select (24 PayPal currencies) | yes | The one currency the plugin charges in. The host offers PayPal only for invoices in this currency. |
 | `webhook_id` | text | no | Id of the webhook registered with PayPal; needed only to verify webhook deliveries. |
 | `brand_name` | text | no | Name shown on the PayPal checkout page. |
@@ -54,7 +56,7 @@ Use sandbox credentials while the mode is `sandbox` and live credentials with `l
 The plugin declares one callback route in `plugin.json` (`api.callbacks`, with the `endpoints` capability) and receives it
 through `IPluginEndpoints`. In the PayPal developer dashboard add a webhook to the REST app with this URL, replacing the
 host name with your panel's, subscribe it to `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.PENDING`,
-`PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`, and paste the webhook id PayPal shows
+`PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`, `PAYMENT.CAPTURE.REVERSED`, `CUSTOMER.DISPUTE.CREATED`, `CUSTOMER.DISPUTE.UPDATED` and `CUSTOMER.DISPUTE.RESOLVED`, and paste the webhook id PayPal shows
 into the `webhook_id` setting:
 
 ```text
@@ -74,13 +76,17 @@ What the plugin does with a delivery:
 - When PayPal cannot be asked (an outage, a credential problem) the delivery is neither confirmed nor rejected, so the
   answer is `500` and PayPal sends it again.
 - A confirmed event is recorded once in the plugin store under its event id, with the event type and the payment state it
-  implies. A redelivery of the same event is answered `200` and changes nothing.
+  implies, through one atomic write with a time to live of seven days, so old markers expire instead of filling the store's
+  1000 key quota. A redelivery of the same event is answered `200` and changes nothing. When the host's store cannot expire
+  keys, or its quota is full, the event is still answered `200` and logged but not recorded, with a warning.
+- Disputes, reversals and denied captures are logged as warnings with the event id and the reason code PayPal gives (kept only
+  when it is a plain upper case code), since the SDK gives the plugin no way to hand them to the host. A pending capture
+  carries its reason (for example `ECHECK`) in the raw status of the order read.
 - An event type the plugin does not act on is answered `200`, so PayPal does not keep retrying it.
 - The SDK gives a callback no way to settle a payment, so the webhook never decides a payment's state. Payments settle
-  through `GetStatusAsync`, which the host's reconciliation polls and which always reads PayPal's own state.
+  through `GetStatusAsync` (after `CompleteAsync` on return), which the host's reconciliation polls and which always reads PayPal's own state.
 
-`PayPalPaymentGateway.HandleWebhookAsync(PayPalWebhookDelivery, ct)` is the verification the endpoint uses; it returns the
-verification result and the parsed event (type, event id, capture id, order id and the payment state the event implies).
+The webhook is handled by `PayPalWebhookEndpoint`, an internal type of the plugin; it reads only what it records and logs (event id, type, order id, the state the event implies and a plain reason code).
 
 ## Refunds and cancelling
 
@@ -93,6 +99,14 @@ The plugin does not implement `IPaymentCancelPlugin`. Orders are created with th
 for an order that was not captured; a void exists only for an authorization, which this plugin never makes. An order the
 payer never approves lapses on PayPal's side without a call, and an order that was captured is undone by a refund. The host
 therefore never asks this plugin to cancel.
+
+## The payer's e-mail address
+
+When the host passes the payer's e-mail address (`PaymentInstruction.PayerEmail`), it goes to PayPal as `payment_source.paypal.email_address` and prefills the PayPal sign-in. An address without an at sign, with white space, or longer than 254 characters is dropped instead of making PayPal refuse the order. A changed address is a new `PayPal-Request-Id`, since PayPal refuses one id used with another body.
+
+## Not covered
+
+Waiting for an SDK change: reacting to disputes, reversals and refunds in the host (a refunded, reversed and disputed payment state, or a plugin-raised payment event, and `TransactionId` on a refund instruction), a shared header and plain text reply helper for callbacks, and host support for the `Redirect` reply and browser step pages. Not done because they need a live account, a host screen or an owner decision: saving a PayPal account for renewals (Vault v3 mapped to `IStoredCredentialPlugin`), the Disputes API (`/v1/customer/disputes`), settlement reconciliation through `/v1/reporting/transactions`, and `intent=AUTHORIZE` for holds.
 
 ## Install
 

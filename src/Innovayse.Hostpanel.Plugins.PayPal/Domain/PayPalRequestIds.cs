@@ -32,8 +32,9 @@ internal static class PayPalRequestIds
     /// <param name="amountMinor">The amount in minor units.</param>
     /// <param name="currencyAlpha">The alpha code of the currency.</param>
     /// <param name="returnUrl">The address the payer is returned to.</param>
+    /// <param name="payerEmail">The payer's e-mail address as the host sent it, or <see langword="null"/>; it is hashed as cleaned by <see cref="PayPalPayerEmail.Clean(string?)"/>, the value sent in the body, and a changed one is a new request, since PayPal refuses one id used with another body.</param>
     /// <returns>The key, within PayPal's length limit.</returns>
-    public static string ForOrder(string orderNumber, long amountMinor, string currencyAlpha, string returnUrl)
+    public static string ForOrder(string orderNumber, long amountMinor, string currencyAlpha, string returnUrl, string? payerEmail = null)
     {
         var text = string.Join(
             FieldSeparator,
@@ -41,6 +42,14 @@ internal static class PayPalRequestIds
             amountMinor.ToString(CultureInfo.InvariantCulture),
             currencyAlpha,
             returnUrl);
+
+        // The cleaned address, the very value sent in the body, so an address the body drops cannot change the key.
+        // Added only when there is one, so the key of an order without an address stays what it was.
+        if (PayPalPayerEmail.Clean(payerEmail) is { } email)
+        {
+            text += FieldSeparator + email;
+        }
+
         return $"hostpanel-{OrderPrefix}-{Digest(text)}";
     }
 

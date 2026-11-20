@@ -1,12 +1,11 @@
-using System.Text;
 using Hostpanel.Sdk.Base;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Lifecycle;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.PayPal.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain.Enums;
-using Innovayse.Hostpanel.Plugins.PayPal.Domain.Webhooks;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Exceptions;
@@ -18,14 +17,15 @@ namespace Innovayse.Hostpanel.Plugins.PayPal.Application;
 
 /// <summary>
 /// PayPal payment gateway plugin. A payment is a PayPal order the payer approves on PayPal's own page; the plugin
-/// captures it when the host asks for the status after the payer returns, and refunds the capture on request. It also
-/// answers the PayPal webhook the host forwards to the callback route declared in <c>plugin.json</c>
-/// (<see cref="IPluginEndpoints"/>). It does not implement <see cref="IPaymentCancelPlugin"/>: the plugin creates orders
-/// with the <c>CAPTURE</c> intent, and PayPal has no void for an order that is not yet captured (a void exists only for an
-/// authorization, which this plugin never makes); an order nobody approves lapses on PayPal's side without a call.
-/// Configured from the admin Integrations page through the <c>integration:paypal:*</c> settings.
+/// captures it when the payer comes back (<see cref="CompleteAsync"/>), never inside a status read, and refunds the capture
+/// on request. It also answers the PayPal webhook the host forwards to the callback route declared in <c>plugin.json</c>
+/// (<see cref="IPluginEndpoints"/>, see <see cref="PayPalWebhookEndpoint"/>) and reports the state of its connection to the
+/// admin's Test connection (<see cref="IPluginStatus"/>). It does not implement <see cref="IPaymentCancelPlugin"/>: the
+/// plugin creates orders with the <c>CAPTURE</c> intent, and PayPal has no void for an order that is not yet captured (a
+/// void exists only for an authorization, which this plugin never makes); an order nobody approves lapses on PayPal's side
+/// without a call. Configured from the admin Integrations page through the <c>integration:paypal:*</c> settings.
 /// </summary>
-public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, IPluginEndpoints
+public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, IPaymentReturnPlugin, IPluginEndpoints, IPluginStatus
 {
     /// <summary>The plugin id as declared in plugin.json.</summary>
     public const string PluginId = "paypal";
@@ -42,29 +42,8 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
     /// <summary>The HTTP status PayPal answers for an order it does not know.</summary>
     private const int NotFoundStatus = 404;
 
-    /// <summary>The callback path declared in <c>plugin.json</c> under <c>api.callbacks</c>; the host serves it at <c>/api/plugins/paypal/callback/webhook</c>.</summary>
-    public const string WebhookRoute = "/webhook";
-
-    /// <summary>The media type of every webhook answer: PayPal reads only the status.</summary>
-    private const string TextPlain = "text/plain; charset=utf-8";
-
-    /// <summary>The acknowledgement body of an accepted delivery.</summary>
-    private const string Acknowledged = "OK";
-
-    /// <summary>The body of a delivery PayPal did not confirm; it names nothing about why, so it teaches a forger nothing.</summary>
-    private const string Refused = "Invalid signature";
-
-    /// <summary>The body answered when the plugin has no webhook id and so can verify nothing.</summary>
-    private const string NotConfigured = "Webhook is not configured";
-
-    /// <summary>The body answered when PayPal could not be asked, so PayPal sends the delivery again.</summary>
-    private const string Unavailable = "Verification is unavailable";
-
-    /// <summary>The prefix of the store key under which a seen event is recorded.</summary>
-    private const string EventKeyPrefix = "paypal:event:";
-
-    /// <summary>The longest event id recorded: the store key, with its prefix, must stay within the store's 200 characters.</summary>
-    private const int MaxEventIdLength = 150;
+    /// <summary>The HTTP status PayPal answers for credentials it does not accept.</summary>
+    private const int UnauthorizedStatus = 401;
 
     /// <summary>Structured logger, also passed through to the API client.</summary>
     private readonly ILogger<PayPalPaymentGateway> _logger;
@@ -132,7 +111,8 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
             instruction,
             currency,
             GetConfig(PayPalConfigKeys.BrandName),
-            PayPalRequestIds.ForOrder(instruction.OrderNumber, instruction.AmountMinor, currency.Alpha, instruction.ReturnUrl),
+            PayPalRequestIds.ForOrder(
+                instruction.OrderNumber, instruction.AmountMinor, currency.Alpha, instruction.ReturnUrl, instruction.PayerEmail),
             ct);
 
         // The payer is sent to whatever address PayPal names; only a PayPal address may be handed to the host.
@@ -145,40 +125,29 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Only reads. An approved order is reported as pending until <see cref="CompleteAsync"/> captures it: a read that
+    /// moved money would make the payment depend on how often the host polls.
+    /// </remarks>
     public async Task<GatewayPaymentStatus> GetStatusAsync(string gatewayOrderId, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
-        var client = CreateClient();
+        return await SettleAsync(gatewayOrderId, false, ct);
+    }
 
-        PayPalOrder order;
-        try
-        {
-            order = await client.GetOrderAsync(gatewayOrderId, ct);
-        }
-        catch (PayPalApiException ex) when (IsUnknownOrder(ex))
-        {
-            // The session is unknown to PayPal: treated as declined, like a session that never completed.
-            return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, ex.ErrorName);
-        }
-
-        // An approved order moves no money until it is captured, and the host only ever polls: capture here.
-        if (PayPalWire.Parse(order.Status, PayPalOrderStatus.Unknown) == PayPalOrderStatus.Approved)
-        {
-            try
-            {
-                order = await client.CaptureOrderAsync(gatewayOrderId, ct);
-            }
-            catch (PayPalApiException ex) when (ex.ErrorName == PayPalErrorNames.OrderAlreadyCaptured)
-            {
-                order = await client.GetOrderAsync(gatewayOrderId, ct);
-            }
-            catch (PayPalApiException ex) when (ex.ErrorName == PayPalErrorNames.InstrumentDeclined)
-            {
-                return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, ex.ErrorName);
-            }
-        }
-
-        return PayPalOrderStatusMapper.Map(order, gatewayOrderId, _logger);
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Captures an order the payer approved, which is the step that takes the money, and answers the state it is in
+    /// afterwards. The host calls it when the payer comes back, and again when the payer returns twice: an order already
+    /// captured is read and not captured twice, and the capture carries a stable <c>PayPal-Request-Id</c>. The values the
+    /// payer's browser brings back (<c>token</c>, <c>PayerID</c>) are untrusted and are not read: PayPal captures only an
+    /// order the payer really approved, and the order captured is the one the host stored.
+    /// </remarks>
+    public async Task<GatewayPaymentStatus> CompleteAsync(
+        string gatewayOrderId,
+        IReadOnlyDictionary<string, string> returnParameters,
+        CancellationToken ct)
+    {
+        return await SettleAsync(gatewayOrderId, true, ct);
     }
 
     /// <inheritdoc/>
@@ -204,98 +173,98 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
             instruction.GatewayOrderId, instruction.AmountMinor, PayPalRequestIds.ForRefund(instruction.RefundId), true, ct);
     }
 
-    /// <summary>
-    /// Verifies a webhook delivery with PayPal and, when genuine, reads the event. The caller decides what to do with the
-    /// event; the safe use is to treat it as a hint and confirm the payment with <see cref="GetStatusAsync"/>.
-    /// </summary>
-    /// <param name="delivery">The delivery exactly as received: headers and unmodified body.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>The verification outcome and, when verified, the event.</returns>
-    /// <exception cref="InvalidOperationException">The <c>webhook_id</c> setting is not configured.</exception>
-    /// <exception cref="PayPalApiException">PayPal could not be asked, so the delivery is neither confirmed nor rejected.</exception>
-    public async Task<PayPalWebhookResult> HandleWebhookAsync(PayPalWebhookDelivery delivery, CancellationToken ct)
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Asks PayPal for an access token with the saved credentials, which proves the client id, the secret and the mode
+    /// agree. The report is a fixed sentence, never text from PayPal.
+    /// </remarks>
+    public async Task<PluginStatusReport> GetStatusAsync(CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(delivery);
-
-        var webhookId = Require(PayPalConfigKeys.WebhookId);
-        var verified = await CreateClient().VerifyWebhookSignatureAsync(webhookId, delivery, ct);
-        if (!verified)
+        IPayPalApi client;
+        try
         {
-            _logger.LogWarning("A PayPal webhook delivery failed signature verification and was ignored");
-            return new PayPalWebhookResult(false, null);
+            client = CreateClient();
+        }
+        catch (InvalidOperationException)
+        {
+            // CreateClient refuses a missing credential or a mode that is not sandbox or live, with a fixed message.
+            return new PluginStatusReport(PluginHealth.Unavailable, "The client id, the client secret or the mode is missing or not valid.");
         }
 
-        return new PayPalWebhookResult(true, PayPalWebhookEventParser.Parse(delivery.Body));
+        try
+        {
+            await client.VerifyCredentialsAsync(ct);
+        }
+        catch (PayPalApiException ex)
+        {
+            _logger.LogWarning("The PayPal connection check failed with HTTP status {Status}", ex.HttpStatus);
+            return ex.HttpStatus == UnauthorizedStatus
+                ? new PluginStatusReport(PluginHealth.Unavailable, "PayPal does not accept the client id and secret for this mode.")
+                : new PluginStatusReport(PluginHealth.Unavailable, "PayPal could not be reached or answered with an error.");
+        }
+
+        return string.IsNullOrWhiteSpace(GetConfig(PayPalConfigKeys.WebhookId))
+            ? new PluginStatusReport(PluginHealth.Degraded, "Connected, but webhook_id is not set, so PayPal events are not verified.")
+            : new PluginStatusReport(PluginHealth.Healthy, "Connected to PayPal.");
     }
 
     /// <inheritdoc/>
     /// <remarks>
     /// Asks PayPal to verify the delivery, drops an event already seen and answers the plain text acknowledgement PayPal
-    /// waits for: 200 for an accepted or repeated delivery, 400 for one PayPal did not confirm, 500 when PayPal could not
-    /// be asked (so it sends the delivery again). The SDK gives a callback no way to settle a payment, so the event never
-    /// decides a payment's state: payments settle through <see cref="GetStatusAsync"/>, which the host's reconciliation
-    /// polls and which always reads PayPal's own state.
+    /// waits for. See <see cref="PayPalWebhookEndpoint"/>.
     /// </remarks>
     public async Task<PluginReply> HandleAsync(PluginCall call, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(call);
 
-        if (call.Area != PluginArea.Callback || call.Method != PluginRouteMethod.Post || call.Route != WebhookRoute)
-        {
-            // The host only forwards declared callback routes; this guards a call made some other way.
-            return PluginReply.Problem(404, "route_not_found");
-        }
+        // The webhook id is read per call, since the admin may change it while the plugin is loaded.
+        var webhookId = GetConfig(PayPalConfigKeys.WebhookId);
+        var verifier = string.IsNullOrWhiteSpace(webhookId)
+            ? null
+            : new PayPalWebhookVerifier(webhookId, CreateClient, _logger);
+        return await new PayPalWebhookEndpoint(verifier, new PayPalWebhookEventParser(), _logger).HandleAsync(call, ct);
+    }
 
-        if (string.IsNullOrWhiteSpace(GetConfig(PayPalConfigKeys.WebhookId)))
-        {
-            _logger.LogWarning("A PayPal webhook arrived but webhook_id is not set, so it cannot be verified");
-            return Text(400, NotConfigured);
-        }
+    /// <summary>Reads an order and, when asked, captures it first if the payer approved it.</summary>
+    /// <param name="gatewayOrderId">The PayPal order id.</param>
+    /// <param name="capture">Whether an approved order is captured; a plain status read never captures.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The status of the payment; an order PayPal does not know, or a funding source it declines, is declined.</returns>
+    /// <exception cref="ArgumentException"><paramref name="gatewayOrderId"/> is empty.</exception>
+    /// <exception cref="PayPalApiException">PayPal failed in a way that does not settle the payment.</exception>
+    private async Task<GatewayPaymentStatus> SettleAsync(string gatewayOrderId, bool capture, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
+        var client = CreateClient();
 
-        var delivery = PayPalWebhookDelivery.FromHeaders(FirstValues(call.Headers), Encoding.UTF8.GetString(call.Body.Span));
-        PayPalWebhookResult result;
+        PayPalOrder order;
         try
         {
-            result = await HandleWebhookAsync(delivery, ct);
+            order = await client.GetOrderAsync(gatewayOrderId, ct);
         }
-        catch (Exception ex) when (ex is PayPalApiException or InvalidOperationException)
+        catch (PayPalApiException ex) when (IsUnknownOrder(ex))
         {
-            // Neither a confirmation nor a rejection: a non 2xx answer makes PayPal deliver the event again. Only the
-            // exception type is logged, since its text can carry a vendor answer.
-            _logger.LogError("A PayPal webhook could not be verified: {Failure}", ex.GetType().Name);
-            return Text(500, Unavailable);
+            // The session is unknown to PayPal: treated as declined, like a session that never completed.
+            return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, ex.ErrorName);
         }
 
-        if (!result.Verified)
+        if (capture && PayPalWire.Parse(order.Status, PayPalOrderStatus.Unknown) == PayPalOrderStatus.Approved)
         {
-            return Text(400, Refused);
+            try
+            {
+                order = await client.CaptureOrderAsync(gatewayOrderId, ct);
+            }
+            catch (PayPalApiException ex) when (ex.ErrorName == PayPalErrorNames.OrderAlreadyCaptured)
+            {
+                order = await client.GetOrderAsync(gatewayOrderId, ct);
+            }
+            catch (PayPalApiException ex) when (ex.ErrorName == PayPalErrorNames.InstrumentDeclined)
+            {
+                return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, ex.ErrorName);
+            }
         }
 
-        // An event the plugin does not act on, or one without a usable id, is acknowledged and dropped: a non 2xx answer
-        // would only make PayPal send it again.
-        var webhookEvent = result.Event;
-        if (webhookEvent?.Id is not { Length: > 0 and <= MaxEventIdLength } eventId
-            || !PayPalWebhookEventTypes.IsKnown(webhookEvent.EventType)
-            || !eventId.All(IsStoreKeyCharacter))
-        {
-            return Text(200, Acknowledged);
-        }
-
-        var key = EventKeyPrefix + eventId;
-        if (await call.Store.GetAsync(key, ct) is not null)
-        {
-            _logger.LogInformation("PayPal event {EventId} was delivered again and is ignored", eventId);
-            return Text(200, Acknowledged);
-        }
-
-        // Written only after PayPal confirmed the signature, so an unsigned request can never fill the plugin's store
-        // quota. The store has no compare and set, so two simultaneous deliveries may both pass the read; nothing here
-        // changes a payment, so the worst case is one extra log line.
-        await call.Store.SetAsync(key, $"{webhookEvent.EventType};{webhookEvent.State};{webhookEvent.GatewayOrderId}", ct);
-        _logger.LogInformation(
-            "PayPal event {EventId} verified: {EventType} implies {State} for order {OrderId}",
-            eventId, webhookEvent.EventType, webhookEvent.State, webhookEvent.GatewayOrderId);
-        return Text(200, Acknowledged);
+        return PayPalOrderStatusMapper.Map(order, gatewayOrderId, _logger);
     }
 
     /// <summary>Refunds the capture of a paid order.</summary>
@@ -339,40 +308,6 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
         return refund.Id;
     }
 
-    /// <summary>Reduces the forwarded headers to one value per name, the way a delivery is read.</summary>
-    /// <param name="headers">The headers the host forwarded; a repeated name keeps its values in order.</param>
-    /// <returns>The first value of each header, matched without regard to the case of the name.</returns>
-    private static Dictionary<string, string> FirstValues(IReadOnlyDictionary<string, IReadOnlyList<string>> headers)
-    {
-        var first = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, values) in headers)
-        {
-            if (values.Count > 0)
-            {
-                first.TryAdd(name, values[0]);
-            }
-        }
-
-        return first;
-    }
-
-    /// <summary>Tells whether a character may appear in a plugin store key.</summary>
-    /// <param name="c">The character.</param>
-    /// <returns><see langword="true"/> for an ASCII letter or digit, or <c>.</c>, <c>-</c>, <c>_</c> or <c>:</c>.</returns>
-    private static bool IsStoreKeyCharacter(char c)
-    {
-        return char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ':';
-    }
-
-    /// <summary>Builds a plain text answer.</summary>
-    /// <param name="status">The HTTP status.</param>
-    /// <param name="body">The text.</param>
-    /// <returns>The raw reply.</returns>
-    private static PluginReply Text(int status, string body)
-    {
-        return PluginReply.Raw(status, Encoding.UTF8.GetBytes(body), TextPlain);
-    }
-
     /// <summary>Tells whether PayPal's error means the order id is not known.</summary>
     /// <param name="ex">The failure of a show-order call.</param>
     /// <returns><see langword="true"/> for a 404, or a not-found or invalid-id error name.</returns>
@@ -409,18 +344,12 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
         }
     }
 
-    /// <summary>Reads the <c>mode</c> setting; an empty one means the sandbox, so a half-configured plugin moves no real money.</summary>
+    /// <summary>Reads the <c>mode</c> setting. A missing one is refused, not read as the sandbox: a plugin that looks configured but talks to the test environment would take no real money and say nothing.</summary>
     /// <returns>The mode.</returns>
-    /// <exception cref="InvalidOperationException">The setting holds something other than <c>sandbox</c> or <c>live</c>.</exception>
+    /// <exception cref="InvalidOperationException">The setting is empty or holds something other than <c>sandbox</c> or <c>live</c>.</exception>
     private PayPalMode ConfiguredMode()
     {
-        var raw = GetConfig(PayPalConfigKeys.Mode)?.Trim();
-        if (string.IsNullOrEmpty(raw))
-        {
-            return PayPalMode.Sandbox;
-        }
-
-        return raw.ToLowerInvariant() switch
+        return Require(PayPalConfigKeys.Mode).Trim().ToLowerInvariant() switch
         {
             SandboxModeName => PayPalMode.Sandbox,
             LiveModeName => PayPalMode.Live,

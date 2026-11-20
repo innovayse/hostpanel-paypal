@@ -143,6 +143,12 @@ internal sealed class PayPalApiClient : IPayPalApi
         return Read<PayPalRefundWire>(text, "refund capture").ToDomain();
     }
 
+    /// <inheritdoc/>
+    public async Task VerifyCredentialsAsync(CancellationToken ct)
+    {
+        await GetTokenAsync(true, ct);
+    }
+
     /// <summary>
     /// Asks PayPal whether a webhook delivery is genuine. Anything short of an explicit <c>SUCCESS</c> answer is a
     /// rejection: missing headers, a certificate URL that is not PayPal's, a body that is not JSON, and a
@@ -199,7 +205,7 @@ internal sealed class PayPalApiClient : IPayPalApi
     {
         for (var attempt = 0; ; attempt++)
         {
-            var token = await GetTokenAsync(ct);
+            var token = await GetTokenAsync(false, ct);
             using var request = NewRequest(method, path);
             request.Headers.Authorization = new AuthenticationHeaderValue(BearerScheme, token);
             if (requestId is not null)
@@ -230,16 +236,17 @@ internal sealed class PayPalApiClient : IPayPalApi
         }
     }
 
-    /// <summary>Gets a valid access token, requesting one when none is cached or it is about to expire.</summary>
+    /// <summary>Gets a valid access token, requesting one when none is cached or it is about to expire, or when a new one is asked for.</summary>
+    /// <param name="forceNew">Whether to request a token even when a cached one is still valid, as the connection check does.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The access token.</returns>
     /// <exception cref="PayPalApiException">PayPal rejected the credentials or could not be reached.</exception>
-    private async Task<string> GetTokenAsync(CancellationToken ct)
+    private async Task<string> GetTokenAsync(bool forceNew, CancellationToken ct)
     {
         await _tokenLock.WaitAsync(ct);
         try
         {
-            if (_token is not null && _time.GetUtcNow() < _tokenValidUntil)
+            if (!forceNew && _token is not null && _time.GetUtcNow() < _tokenValidUntil)
             {
                 return _token;
             }

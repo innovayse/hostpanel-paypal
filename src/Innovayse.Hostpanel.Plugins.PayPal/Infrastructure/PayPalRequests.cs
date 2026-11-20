@@ -72,14 +72,18 @@ internal static class PayPalRequests
             unit["description"] = Truncate(instruction.Description, MaxDescriptionLength);
         }
 
+        var paypal = new JsonObject { ["experience_context"] = experience };
+        if (PayPalPayerEmail.Clean(instruction.PayerEmail) is { } email)
+        {
+            // Prefills the PayPal sign-in, so the payer does not type an address the host already has.
+            paypal["email_address"] = email;
+        }
+
         var body = new JsonObject
         {
             ["intent"] = CaptureIntent,
             ["purchase_units"] = new JsonArray(unit),
-            ["payment_source"] = new JsonObject
-            {
-                ["paypal"] = new JsonObject { ["experience_context"] = experience },
-            },
+            ["payment_source"] = new JsonObject { ["paypal"] = paypal },
         };
         return body.ToJsonString();
     }

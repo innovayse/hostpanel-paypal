@@ -38,6 +38,12 @@ internal interface IPayPalApi
     /// <returns>The refund.</returns>
     Task<PayPalRefund> RefundCaptureAsync(string captureId, PayPalCurrency currency, long amountMinor, string requestId, CancellationToken ct);
 
+    /// <summary>Asks PayPal for a fresh access token with the saved credentials, which proves they are accepted in this mode.</summary>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when PayPal has issued a token.</returns>
+    /// <remarks>PayPal refusing the credentials, or not being reachable, is raised as the plugin's API exception.</remarks>
+    Task VerifyCredentialsAsync(CancellationToken ct);
+
     /// <summary>Asks PayPal whether a webhook delivery is genuine.</summary>
     /// <param name="webhookId">The id of the webhook registered with PayPal.</param>
     /// <param name="delivery">The delivery as received.</param>

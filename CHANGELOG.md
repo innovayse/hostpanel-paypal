@@ -6,6 +6,25 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-20
+
+### Added
+
+- `IPaymentReturnPlugin` and the `paymentReturn` capability: the order is captured when the payer comes back (`CompleteAsync`), and an order captured earlier or meanwhile is read and not captured twice.
+- `IPluginStatus`: the admin's Test connection asks PayPal for a fresh access token with the saved credentials and reports healthy, degraded or unavailable with a fixed sentence.
+- The payer's e-mail address (`PaymentInstruction.PayerEmail`) prefills the PayPal sign-in through `payment_source.paypal.email_address`.
+- The webhook reads `CUSTOMER.DISPUTE.CREATED`, `CUSTOMER.DISPUTE.UPDATED` and `CUSTOMER.DISPUTE.RESOLVED`. Disputes, reversals and denied captures are logged as warnings with the event id and a plain reason code.
+- A capture PayPal holds says why (for example `ECHECK`) in the raw status of the order read.
+
+### Changed
+
+- A status read no longer captures money: capture now happens only on the return step, and an approved order stays pending until then.
+- Webhook event markers are written once and atomically with a time to live of seven days, so they expire instead of filling the plugin store's 1000 key quota. A full store, or a host store that cannot expire keys, no longer fails the endpoint: PayPal still gets its `200` and the event is logged.
+- The create order request id hashes the cleaned payer e-mail address, the same value sent in the body, so an address the body drops no longer changes the key.
+- The webhook handling moved from the gateway into its own internal type, and the public `HandleWebhookAsync` that existed only for tests is gone. The event reads only what the plugin records and logs, so the capture id is no longer parsed.
+- An event id is checked with the SDK's `PluginStoreKeys` instead of a copy of its rule.
+- A blank `mode` setting is refused instead of read as the sandbox, so a half configured plugin does not quietly talk to the test environment.
+
 ## [1.0.5] - 2026-11-12
 
 ### Changed

@@ -52,6 +52,7 @@ internal static class PayPalSamples
     /// <param name="orderStatus">The order status word.</param>
     /// <param name="orderId">The order id PayPal answers with.</param>
     /// <param name="captureId">The capture id PayPal answers with; <see langword="null"/> leaves the <c>id</c> out of the capture.</param>
+    /// <param name="pendingReason">The reason word PayPal gives for a held capture; <see langword="null"/> sends no status details.</param>
     /// <returns>The JSON.</returns>
     public static string Captured(
         string captureStatus = "COMPLETED",
@@ -59,7 +60,8 @@ internal static class PayPalSamples
         string? currency = "USD",
         string orderStatus = "COMPLETED",
         string orderId = OrderId,
-        string? captureId = CaptureId)
+        string? captureId = CaptureId,
+        string? pendingReason = null)
     {
         var members = new List<string>();
         if (captureId is not null)
@@ -68,6 +70,11 @@ internal static class PayPalSamples
         }
 
         members.Add($"\"status\":\"{captureStatus}\"");
+        if (pendingReason is not null)
+        {
+            members.Add($"\"status_details\":{{\"reason\":\"{pendingReason}\"}}");
+        }
+
         if (value is not null && currency is not null)
         {
             members.Add($"\"amount\":{{\"currency_code\":\"{currency}\",\"value\":\"{value}\"}}");

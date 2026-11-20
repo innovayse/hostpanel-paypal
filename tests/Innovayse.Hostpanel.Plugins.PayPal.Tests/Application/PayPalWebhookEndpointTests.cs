@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.PayPal.Tests.Support;
 
@@ -42,13 +43,15 @@ public class PayPalWebhookEndpointTests
     /// <param name="route">The declared route that matched.</param>
     /// <param name="withSignatureHeaders">Whether the five signature headers are sent.</param>
     /// <param name="certUrl">The certificate address to send instead of PayPal's, or <see langword="null"/> to keep it.</param>
+    /// <param name="store">The store the host hands the call; the fake store of the test when <see langword="null"/>.</param>
     /// <returns>The call.</returns>
     private PluginCall CallWith(
         string body,
         PluginArea area = PluginArea.Callback,
         string route = "/webhook",
         bool withSignatureHeaders = true,
-        string? certUrl = null)
+        string? certUrl = null,
+        IPluginStore? store = null)
     {
         var headers = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
         {
@@ -70,7 +73,7 @@ public class PayPalWebhookEndpointTests
             Language = "en",
             Caller = new PluginCaller { UserRef = "callback" },
             Host = new FakePluginHost(),
-            Store = _store,
+            Store = store ?? _store,
             Headers = headers,
             Body = Encoding.UTF8.GetBytes(body),
             ContentType = "application/json",
@@ -189,7 +192,7 @@ public class PayPalWebhookEndpointTests
     {
         var harness = new GatewayHarness();
         harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
-        const string body = """{"id":"WH-EVENT-9","event_type":"CUSTOMER.DISPUTE.CREATED","resource":{"id":"D-1"}}""";
+        const string body = """{"id":"WH-EVENT-9","event_type":"BILLING.PLAN.CREATED","resource":{"id":"P-1"}}""";
 
         var reply = await harness.Gateway.HandleAsync(CallWith(body), CancellationToken.None);
 
@@ -255,5 +258,109 @@ public class PayPalWebhookEndpointTests
         Assert.Equal(PluginReplyKind.Problem, wrongArea.Kind);
         Assert.Equal(PluginReplyKind.Problem, wrongRoute.Kind);
         Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>Only an exact SUCCESS counts: a missing or different status is a rejection.</summary>
+    /// <param name="answer">The body PayPal answers.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"verification_status":"success"}""")]
+    [InlineData("""{"verification_status":"PENDING"}""")]
+    [InlineData("""{"verification_status":null}""")]
+    public async Task HandleAsync_TreatsAnythingButSuccessAsRejected(string answer)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, answer);
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(CompletedEvent), CancellationToken.None);
+
+        Assert.Equal(400, reply.Status);
+        Assert.Equal(0, _store.Writes);
+    }
+
+    /// <summary>An event is recorded with an expiry inside the store's limit, so old markers never fill the quota.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_RecordsTheEventWithATimeToLive()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+
+        await harness.Gateway.HandleAsync(CallWith(CompletedEvent), CancellationToken.None);
+
+        Assert.NotNull(_store.LastTimeToLive);
+        Assert.True(_store.LastTimeToLive > TimeSpan.Zero);
+        Assert.True(_store.LastTimeToLive <= PluginStoreLimits.MaxTimeToLive);
+        Assert.True(_store.Values.ContainsKey("paypal:event:WH-EVENT-1"));
+    }
+
+    /// <summary>A store that is full answers PayPal 200 anyway and the event is still logged, so PayPal stops retrying.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_AcknowledgesAnEventWhenTheStoreQuotaIsFull()
+    {
+        _store.QuotaFull = true;
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(CompletedEvent), CancellationToken.None);
+
+        Assert.Equal(200, reply.Status);
+        Assert.Equal("OK", TextOf(reply));
+        Assert.Equal(0, _store.Writes);
+        Assert.Contains(harness.Log.Messages, message => message.Contains("store is full", StringComparison.Ordinal));
+        Assert.Contains(harness.Log.Messages, message => message.Contains("verified", StringComparison.Ordinal));
+    }
+
+    /// <summary>A host store that cannot expire keys gets no never-expiring record: the event is acknowledged and not recorded.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_AcknowledgesAnEventWithoutRecordingItWhenTheStoreCannotExpireKeys()
+    {
+        var plain = new PlainPluginStore();
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(CompletedEvent, store: plain), CancellationToken.None);
+
+        Assert.Equal(200, reply.Status);
+        Assert.Equal(0, plain.Writes);
+        Assert.Contains(harness.Log.Messages, message => message.Contains("cannot expire keys", StringComparison.Ordinal));
+    }
+
+    /// <summary>An event id that cannot be a store key is acknowledged and dropped, using the SDK's own key rule.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_DropsAnEventWhoseIdCannotBeAStoreKey()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+        var body = CompletedEvent.Replace("WH-EVENT-1", "WH EVENT/1", StringComparison.Ordinal);
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(body), CancellationToken.None);
+
+        Assert.Equal(200, reply.Status);
+        Assert.Equal(0, _store.Writes);
+    }
+
+    /// <summary>A dispute is recorded and logged as a warning with its reason code, since the host cannot receive it.</summary>
+    /// <param name="eventType">The dispute event type.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("CUSTOMER.DISPUTE.CREATED")]
+    [InlineData("CUSTOMER.DISPUTE.UPDATED")]
+    [InlineData("CUSTOMER.DISPUTE.RESOLVED")]
+    public async Task HandleAsync_RecordsAndAcknowledgesADispute(string eventType)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+        var body = "{\"id\":\"WH-DISPUTE-1\",\"event_type\":\"" + eventType + "\",\"resource\":{\"dispute_id\":\"PP-D-1\",\"reason\":\"UNAUTHORISED\"}}";
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(body), CancellationToken.None);
+
+        Assert.Equal(200, reply.Status);
+        Assert.True(_store.Values.ContainsKey("paypal:event:WH-DISPUTE-1"));
+        Assert.Contains(harness.Log.Messages, message => message.Contains("WH-DISPUTE-1", StringComparison.Ordinal) && message.Contains("UNAUTHORISED", StringComparison.Ordinal));
     }
 }

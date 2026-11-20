@@ -32,6 +32,17 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
         queue.Enqueue(new FakeReply(status, body));
     }
 
+    /// <summary>Replaces every reply queued for a route with one, for a test that needs a call the harness answers by default to fail.</summary>
+    /// <param name="method">The HTTP method of the route.</param>
+    /// <param name="path">The absolute path of the route.</param>
+    /// <param name="status">The HTTP status of the reply.</param>
+    /// <param name="body">The body of the reply.</param>
+    public void ReplaceReplies(HttpMethod method, string path, HttpStatusCode status, string body)
+    {
+        _routes.Remove($"{method} {path}");
+        Reply(method, path, status, body);
+    }
+
     /// <summary>Counts the requests received on a route.</summary>
     /// <param name="method">The HTTP method of the route.</param>
     /// <param name="path">The absolute path of the route.</param>

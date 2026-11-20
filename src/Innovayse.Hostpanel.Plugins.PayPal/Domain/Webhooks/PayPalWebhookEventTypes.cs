@@ -18,11 +18,21 @@ internal static class PayPalWebhookEventTypes
     /// <summary>A captured payment was reversed (for example a chargeback).</summary>
     public const string CaptureReversed = "PAYMENT.CAPTURE.REVERSED";
 
+    /// <summary>A payer opened a dispute.</summary>
+    public const string DisputeCreated = "CUSTOMER.DISPUTE.CREATED";
+
+    /// <summary>A dispute changed, for example a new offer or a new message.</summary>
+    public const string DisputeUpdated = "CUSTOMER.DISPUTE.UPDATED";
+
+    /// <summary>A dispute was resolved.</summary>
+    public const string DisputeResolved = "CUSTOMER.DISPUTE.RESOLVED";
+
     /// <summary>Tells whether an event type is one of the types this plugin understands.</summary>
     /// <param name="eventType">The event type of a delivery.</param>
-    /// <returns><see langword="true"/> for a capture completed, pending, denied, refunded or reversed event.</returns>
+    /// <returns><see langword="true"/> for a capture or a dispute event listed here.</returns>
     public static bool IsKnown(string eventType)
     {
-        return eventType is CaptureCompleted or CapturePending or CaptureDenied or CaptureRefunded or CaptureReversed;
+        return eventType is CaptureCompleted or CapturePending or CaptureDenied or CaptureRefunded or CaptureReversed
+            or DisputeCreated or DisputeUpdated or DisputeResolved;
     }
 }

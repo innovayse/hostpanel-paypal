@@ -16,8 +16,6 @@ public class PayPalConfigurationTests
     [InlineData("sandbox", "api-m.sandbox.paypal.com")]
     [InlineData("live", "api-m.paypal.com")]
     [InlineData("LIVE", "api-m.paypal.com")]
-    [InlineData(null, "api-m.sandbox.paypal.com")]
-    [InlineData("", "api-m.sandbox.paypal.com")]
     public async Task Mode_ChoosesTheEnvironment(string? mode, string host)
     {
         var harness = new GatewayHarness(new Dictionary<string, string?> { [PayPalConfigKeys.Mode] = mode });
@@ -28,12 +26,17 @@ public class PayPalConfigurationTests
         Assert.All(harness.Handler.Requests, r => Assert.Equal(host, r.Host));
     }
 
-    /// <summary>A mode that is neither sandbox nor live is refused instead of guessed, so live money is never reached by a typo.</summary>
+    /// <summary>A mode that is blank, or neither sandbox nor live, is refused instead of guessed, so live money is never reached by a typo and a blank setting never quietly means the test environment.</summary>
+    /// <param name="mode">The mode setting.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
-    [Fact]
-    public async Task Mode_RefusesAnUnknownValue()
+    [Theory]
+    [InlineData("production")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Mode_RefusesABlankOrUnknownValue(string? mode)
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [PayPalConfigKeys.Mode] = "production" });
+        var harness = new GatewayHarness(new Dictionary<string, string?> { [PayPalConfigKeys.Mode] = mode });
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None));
 
