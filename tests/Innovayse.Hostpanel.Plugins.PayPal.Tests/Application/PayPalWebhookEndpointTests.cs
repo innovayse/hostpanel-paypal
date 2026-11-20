@@ -192,7 +192,7 @@ public class PayPalWebhookEndpointTests
     {
         var harness = new GatewayHarness();
         harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
-        const string body = """{"id":"WH-EVENT-9","event_type":"CUSTOMER.DISPUTE.CREATED","resource":{"id":"D-1"}}""";
+        const string body = """{"id":"WH-EVENT-9","event_type":"BILLING.PLAN.CREATED","resource":{"id":"P-1"}}""";
 
         var reply = await harness.Gateway.HandleAsync(CallWith(body), CancellationToken.None);
 

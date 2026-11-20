@@ -174,4 +174,21 @@ public class PayPalCompletePaymentTests
 
         Assert.Equal("COMPLETED/PENDING", result.RawStatus);
     }
+
+    /// <summary>The answer to capturing an approved order is held to the same rule as a read: no amount means pending.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CompleteAsync_IsPendingWhenTheCaptureAnswerHasNoAmount()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Order("APPROVED"));
+        harness.Handler.Reply(
+            HttpMethod.Post, PayPalSamples.CapturePath, HttpStatusCode.Created, PayPalSamples.Captured(value: null, currency: null));
+
+        var result = await CompleteAsync(harness);
+
+        Assert.Equal(GatewayPaymentState.Pending, result.State);
+        Assert.Null(result.AmountMinor);
+        Assert.Single(harness.Log.Messages, message => message.Contains("held as pending", StringComparison.Ordinal));
+    }
 }
