@@ -5,4 +5,5 @@ namespace Innovayse.Hostpanel.Plugins.PayPal.Domain;
 /// <param name="Status">The capture status word exactly as PayPal wrote it, for example <c>COMPLETED</c>.</param>
 /// <param name="CurrencyCode">The alphabetic ISO 4217 currency code of the captured amount, when PayPal stated it.</param>
 /// <param name="Value">The captured amount as decimal text with a dot, when PayPal stated it.</param>
-internal sealed record PayPalCapture(string? Id, string? Status, string? CurrencyCode, string? Value);
+/// <param name="PendingReason">The reason word PayPal gives when it holds the capture (for example <c>ECHECK</c>), or <see langword="null"/>.</param>
+internal sealed record PayPalCapture(string? Id, string? Status, string? CurrencyCode, string? Value, string? PendingReason = null);

@@ -38,4 +38,26 @@ public class PayPalRequestIdsTests
     {
         Assert.NotEqual(PayPalRequestIds.ForRefund(), PayPalRequestIds.ForRefund());
     }
+
+    /// <summary>The key hashes the address as it is sent, so spelling the same address with spaces is the same request.</summary>
+    [Fact]
+    public void ForOrder_HashesTheCleanedPayerEmail()
+    {
+        var clean = PayPalRequestIds.ForOrder("INV-1", 1050, "USD", "https://panel.example.com/r", "payer@example.com");
+
+        Assert.Equal(clean, PayPalRequestIds.ForOrder("INV-1", 1050, "USD", "https://panel.example.com/r", "  payer@example.com "));
+        Assert.NotEqual(clean, PayPalRequestIds.ForOrder("INV-1", 1050, "USD", "https://panel.example.com/r", "other@example.com"));
+    }
+
+    /// <summary>An address the body would drop leaves the key of an order without one.</summary>
+    /// <param name="payerEmail">An address that cannot be sent.</param>
+    [Theory]
+    [InlineData("not an address")]
+    [InlineData("   ")]
+    public void ForOrder_AnUnusableEmailChangesNothing(string payerEmail)
+    {
+        Assert.Equal(
+            PayPalRequestIds.ForOrder("INV-1", 1050, "USD", "https://panel.example.com/r"),
+            PayPalRequestIds.ForOrder("INV-1", 1050, "USD", "https://panel.example.com/r", payerEmail));
+    }
 }

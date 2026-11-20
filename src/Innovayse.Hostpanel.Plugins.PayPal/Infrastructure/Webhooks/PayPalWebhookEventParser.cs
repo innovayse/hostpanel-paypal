@@ -1,18 +1,17 @@
 using System.Text.Json;
+using Innovayse.Hostpanel.Plugins.PayPal.Application.Interfaces;
+using Innovayse.Hostpanel.Plugins.PayPal.Domain;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain.Webhooks;
 using Hostpanel.Sdk.Plugins.Enums;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Webhooks;
 
 /// <summary>Reads the fields this plugin needs out of a webhook event body.</summary>
-internal static class PayPalWebhookEventParser
+internal sealed class PayPalWebhookEventParser : IPayPalWebhookEventReader
 {
-    /// <summary>
-    /// Parses an event body. Only call this for a delivery whose signature PayPal has confirmed.
-    /// </summary>
-    /// <param name="body">The raw event body.</param>
-    /// <returns>The event, or <see langword="null"/> when the body is not JSON or has no event type.</returns>
-    public static PayPalWebhookEvent? Parse(string body)
+    /// <inheritdoc/>
+    /// <remarks>Only call this for a delivery whose signature PayPal has confirmed.</remarks>
+    public PayPalWebhookEvent? Parse(string body)
     {
         try
         {
@@ -24,13 +23,41 @@ internal static class PayPalWebhookEventParser
             }
 
             var resource = root.TryGetProperty("resource", out var r) && r.ValueKind == JsonValueKind.Object ? r : (JsonElement?)null;
-            var captureId = resource is { } res ? Text(res, "id") : null;
-            return new PayPalWebhookEvent(Text(root, "id"), eventType, captureId, OrderIdOf(resource), StateOf(eventType));
+            return new PayPalWebhookEvent(Text(root, "id"), eventType, OrderIdOf(resource), StateOf(eventType), ReasonOf(eventType, resource));
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Finds the reason word of an event that has one: <c>resource.status_details.reason</c> of a pending capture, or
+    /// <c>resource.reason</c> of a dispute. It is kept only when it is a plain code (<see cref="PayPalReasonCode"/>), since the word is logged.
+    /// </summary>
+    /// <param name="eventType">The event type.</param>
+    /// <param name="resource">The <c>resource</c> object, if the event has one.</param>
+    /// <returns>The reason code, or <see langword="null"/>.</returns>
+    private static string? ReasonOf(string eventType, JsonElement? resource)
+    {
+        if (resource is not { } res)
+        {
+            return null;
+        }
+
+        string? reason = null;
+        if (eventType == PayPalWebhookEventTypes.CapturePending)
+        {
+            reason = res.TryGetProperty("status_details", out var details) && details.ValueKind == JsonValueKind.Object
+                ? Text(details, "reason")
+                : null;
+        }
+        else if (eventType is PayPalWebhookEventTypes.DisputeCreated or PayPalWebhookEventTypes.DisputeUpdated or PayPalWebhookEventTypes.DisputeResolved)
+        {
+            reason = Text(res, "reason");
+        }
+
+        return PayPalReasonCode.Clean(reason);
     }
 
     /// <summary>Finds the order id in <c>resource.supplementary_data.related_ids.order_id</c>.</summary>

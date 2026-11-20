@@ -12,7 +12,7 @@ namespace Innovayse.Hostpanel.Plugins.PayPal.Domain.Webhooks;
 /// <param name="TransmissionSig">The <c>PAYPAL-TRANSMISSION-SIG</c> header.</param>
 /// <param name="TransmissionTime">The <c>PAYPAL-TRANSMISSION-TIME</c> header.</param>
 /// <param name="Body">The request body, unmodified.</param>
-public sealed record PayPalWebhookDelivery(
+internal sealed record PayPalWebhookDelivery(
     string? AuthAlgo,
     string? CertUrl,
     string? TransmissionId,

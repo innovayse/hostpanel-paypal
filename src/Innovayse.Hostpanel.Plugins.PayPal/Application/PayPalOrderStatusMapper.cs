@@ -80,7 +80,8 @@ internal static class PayPalOrderStatusMapper
             return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, $"{order.Status}/none");
         }
 
-        var raw = $"{order.Status}/{capture.Status}";
+        // A held capture says why (an eCheck still clearing, say), so the host and the operator can tell it from a plain pending one.
+        var raw = capture.PendingReason is null ? $"{order.Status}/{capture.Status}" : $"{order.Status}/{capture.Status}/{capture.PendingReason}";
         switch (PayPalWire.Parse(capture.Status, PayPalCaptureStatus.Unknown))
         {
             case PayPalCaptureStatus.Completed:
