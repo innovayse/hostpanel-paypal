@@ -93,6 +93,18 @@ public sealed class ReleaseMetadataTests
         }
     }
 
+    /// <summary>
+    /// The plugin needs a host of 0.8.0 or later, the first release that ships the SDK members it relies on: on an older
+    /// host the plugin type would not load or the SDK call would be missing.
+    /// </summary>
+    [Fact]
+    public void Manifest_RequiresTheFirstHostThatShipsTheSdk()
+    {
+        using var manifest = ReadManifest();
+
+        Assert.Equal("0.8.0", Text(manifest, "minHostVersion"));
+    }
+
     /// <summary>The manifest states its permissions: the list is present and holds only names the marketplace knows.</summary>
     [Fact]
     public void Manifest_DeclaresItsPermissions()

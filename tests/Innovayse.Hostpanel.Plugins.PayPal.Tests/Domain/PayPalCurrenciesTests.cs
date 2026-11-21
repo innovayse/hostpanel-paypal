@@ -60,13 +60,15 @@ public class PayPalCurrenciesTests
         Assert.Equal(expected, PayPalCurrencies.ToMinor(text, currency));
     }
 
-    /// <summary>Text that is not a number, has more decimals than the minor unit or does not fit reads as unknown, never as zero and never rounded.</summary>
+    /// <summary>Text that is not a plain number, has more decimals than the minor unit or does not fit reads as unknown, never as zero and never rounded.</summary>
     /// <param name="text">The text.</param>
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("ten")]
     [InlineData("10.505")]
+    [InlineData("1,050.00")]
+    [InlineData(" 10.50")]
     [InlineData("99999999999999999999")]
     [InlineData("79228162514264337593543950335")]
     [InlineData("-79228162514264337593543950335")]

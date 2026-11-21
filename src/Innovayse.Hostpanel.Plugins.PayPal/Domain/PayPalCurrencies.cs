@@ -1,37 +1,41 @@
-using System.Globalization;
+using Hostpanel.Sdk.Plugins.Payment;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Domain;
 
-/// <summary>The currencies PayPal settles in and the conversion between the host's minor units and PayPal's decimal text.</summary>
+/// <summary>
+/// The currencies PayPal settles in and the conversion between the host's minor units and PayPal's decimal text. The
+/// text itself is written and read by <see cref="PluginMoney"/>; this class only adds what is PayPal's own: the list of
+/// currencies and the three that take whole units only.
+/// </summary>
 internal static class PayPalCurrencies
 {
     /// <summary>Every currency PayPal accepts for checkout, from its supported currencies list.</summary>
     private static readonly PayPalCurrency[] Supported =
     [
-        new("AUD", "036", 2, 2),
-        new("BRL", "986", 2, 2),
-        new("CAD", "124", 2, 2),
-        new("CNY", "156", 2, 2),
-        new("CZK", "203", 2, 2),
-        new("DKK", "208", 2, 2),
-        new("EUR", "978", 2, 2),
-        new("GBP", "826", 2, 2),
-        new("HKD", "344", 2, 2),
-        new("HUF", "348", 2, 0),
-        new("ILS", "376", 2, 2),
-        new("JPY", "392", 0, 0),
-        new("MXN", "484", 2, 2),
-        new("MYR", "458", 2, 2),
-        new("NOK", "578", 2, 2),
-        new("NZD", "554", 2, 2),
-        new("PHP", "608", 2, 2),
-        new("PLN", "985", 2, 2),
-        new("SEK", "752", 2, 2),
-        new("SGD", "702", 2, 2),
-        new("CHF", "756", 2, 2),
-        new("THB", "764", 2, 2),
-        new("TWD", "901", 2, 0),
-        new("USD", "840", 2, 2),
+        new("AUD", "036", 2),
+        new("BRL", "986", 2),
+        new("CAD", "124", 2),
+        new("CNY", "156", 2),
+        new("CZK", "203", 2),
+        new("DKK", "208", 2),
+        new("EUR", "978", 2),
+        new("GBP", "826", 2),
+        new("HKD", "344", 2),
+        new("HUF", "348", 0),
+        new("ILS", "376", 2),
+        new("JPY", "392", 0),
+        new("MXN", "484", 2),
+        new("MYR", "458", 2),
+        new("NOK", "578", 2),
+        new("NZD", "554", 2),
+        new("PHP", "608", 2),
+        new("PLN", "985", 2),
+        new("SEK", "752", 2),
+        new("SGD", "702", 2),
+        new("CHF", "756", 2),
+        new("THB", "764", 2),
+        new("TWD", "901", 0),
+        new("USD", "840", 2),
     ];
 
     /// <summary>Gets every supported currency.</summary>
@@ -70,54 +74,51 @@ internal static class PayPalCurrencies
             throw new ArgumentOutOfRangeException(nameof(amountMinor), amountMinor, "An amount must be positive.");
         }
 
-        var major = amountMinor / Pow10(currency.MinorExponent);
-        if (decimal.Round(major, currency.WireDecimals) != major)
+        // PayPal takes fewer decimals than the minor unit for HUF and TWD, so the dropped digits must all be zero.
+        var droppedDigits = PluginMoney.GetMinorUnitDigits(currency.Numeric) - currency.WireDecimals;
+        var step = 1L;
+        for (var i = 0; i < droppedDigits; i++)
+        {
+            step *= 10;
+        }
+
+        if (amountMinor % step != 0)
         {
             throw new ArgumentException(
                 $"{currency.Alpha} amounts must be whole units for PayPal, but {amountMinor} minor units is not.",
                 nameof(amountMinor));
         }
 
-        return major.ToString("F" + currency.WireDecimals.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        return PluginMoney.ToDecimalText(amountMinor / step, currency.WireDecimals);
     }
 
     /// <summary>Reads PayPal's decimal text back into minor units.</summary>
     /// <param name="value">The value as PayPal wrote it; may be <see langword="null"/>.</param>
     /// <param name="currency">The currency the value is in.</param>
     /// <returns>
-    /// The amount in minor units, or <see langword="null"/> when the text is missing, not a number, has more decimals than
-    /// the currency's minor unit (it is never rounded, a rounded sum is not the sum PayPal took) or does not fit a
-    /// <see cref="long"/>.
+    /// The amount in minor units, or <see langword="null"/> when the text is missing, not a plain decimal number, has more
+    /// decimals than the currency's minor unit (it is never rounded, a rounded sum is not the sum PayPal took) or does not
+    /// fit a <see cref="long"/>.
     /// </returns>
     public static long? ToMinor(string? value, PayPalCurrency currency)
     {
         ArgumentNullException.ThrowIfNull(currency);
-        if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var major))
+        if (value is null)
         {
             return null;
         }
 
-        var scale = Pow10(currency.MinorExponent);
-        if (Math.Abs(major) > long.MaxValue / scale)
+        try
+        {
+            return PluginMoney.ToMinorUnits(value, PluginMoney.GetMinorUnitDigits(currency.Numeric));
+        }
+        catch (FormatException)
         {
             return null;
         }
-
-        var minor = major * scale;
-        return minor == decimal.Truncate(minor) ? (long)minor : null;
-    }
-
-    /// <summary>Gets ten to the power of a small non-negative exponent as an exact decimal.</summary>
-    /// <param name="exponent">The exponent.</param>
-    /// <returns>The power.</returns>
-    private static decimal Pow10(int exponent)
-    {
-        var result = 1m;
-        for (var i = 0; i < exponent; i++)
+        catch (OverflowException)
         {
-            result *= 10m;
+            return null;
         }
-
-        return result;
     }
 }

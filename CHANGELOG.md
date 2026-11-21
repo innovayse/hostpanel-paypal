@@ -6,6 +6,13 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-21
+
+### Changed
+
+- The plugin is built on `Hostpanel.Sdk` 3.11.0. `minHostVersion` is now 0.8.0, the first host release that ships that SDK, because the plugin uses `PluginMoney`, which an older host does not have.
+- The decimal text of an amount is written and read by the SDK's `PluginMoney`, so the plugin no longer carries its own minor unit table and arithmetic. The list of currencies PayPal settles in and the rule that HUF, JPY and TWD take whole units only stay in the plugin. Amounts are written and read as before. A value PayPal sends with white space, a plus sign or a group separator is now read as unknown instead of being parsed.
+
 ## [1.1.0] - 2026-11-20
 
 ### Added
