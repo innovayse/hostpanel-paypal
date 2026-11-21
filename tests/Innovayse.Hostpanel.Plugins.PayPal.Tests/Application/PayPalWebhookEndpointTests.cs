@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Host;
 using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.PayPal.Tests.Support;
@@ -44,6 +45,8 @@ public class PayPalWebhookEndpointTests
     /// <param name="withSignatureHeaders">Whether the five signature headers are sent.</param>
     /// <param name="certUrl">The certificate address to send instead of PayPal's, or <see langword="null"/> to keep it.</param>
     /// <param name="store">The store the host hands the call; the fake store of the test when <see langword="null"/>.</param>
+    /// <param name="host">The host API the call carries; a plain host without the payment capability when <see
+    /// langword="null"/>.</param>
     /// <returns>The call.</returns>
     private PluginCall CallWith(
         string body,
@@ -51,7 +54,8 @@ public class PayPalWebhookEndpointTests
         string route = "/webhook",
         bool withSignatureHeaders = true,
         string? certUrl = null,
-        IPluginStore? store = null)
+        IPluginStore? store = null,
+        IPluginHostApi? host = null)
     {
         var headers = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
         {
@@ -72,7 +76,7 @@ public class PayPalWebhookEndpointTests
             Route = route,
             Language = "en",
             Caller = new PluginCaller { UserRef = "callback" },
-            Host = new FakePluginHost(),
+            Host = host ?? new FakePluginHost(),
             Store = store ?? _store,
             Headers = headers,
             Body = Encoding.UTF8.GetBytes(body),
@@ -362,5 +366,100 @@ public class PayPalWebhookEndpointTests
         Assert.Equal(200, reply.Status);
         Assert.True(_store.Values.ContainsKey("paypal:event:WH-DISPUTE-1"));
         Assert.Contains(harness.Log.Messages, message => message.Contains("WH-DISPUTE-1", StringComparison.Ordinal) && message.Contains("UNAUTHORISED", StringComparison.Ordinal));
+    }
+
+    /// <summary>A verified capture event that names its order asks the host to read that order, once.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_AsksTheHostToReadTheOrderOfACaptureEvent()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+        var host = new RecordingPaymentHost();
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(CompletedEvent, host: host), CancellationToken.None);
+
+        Assert.Equal(200, reply.Status);
+        Assert.Equal(new[] { PayPalSamples.OrderId }, host.RequestedOrders);
+    }
+
+    /// <summary>A dispute names no order, so nothing is asked of the host.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_DoesNotAskTheHostForADispute()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+        var host = new RecordingPaymentHost();
+        var body = "{\"id\":\"WH-DISPUTE-2\",\"event_type\":\"CUSTOMER.DISPUTE.CREATED\","
+            + "\"resource\":{\"reason\":\"UNAUTHORISED\"}}";
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(body, host: host), CancellationToken.None);
+
+        Assert.Equal(200, reply.Status);
+        Assert.Empty(host.RequestedOrders);
+    }
+
+    /// <summary>A redelivered event is dropped before the host is asked, so a repeat does not ask twice.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_DoesNotAskTheHostAgainForARedelivery()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+        var host = new RecordingPaymentHost();
+
+        await harness.Gateway.HandleAsync(CallWith(CompletedEvent, host: host), CancellationToken.None);
+        await harness.Gateway.HandleAsync(CallWith(CompletedEvent, host: host), CancellationToken.None);
+
+        Assert.Single(host.RequestedOrders);
+    }
+
+    /// <summary>A delivery PayPal did not confirm never reaches the host.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_DoesNotAskTheHostForAnUnverifiedDelivery()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"FAILURE"}""");
+        var host = new RecordingPaymentHost();
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(CompletedEvent, host: host), CancellationToken.None);
+
+        Assert.Equal(400, reply.Status);
+        Assert.Empty(host.RequestedOrders);
+    }
+
+    /// <summary>A host that cannot take the request does not change the answer to PayPal: the event is still
+    /// acknowledged.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_StillAcknowledgesWhenTheHostFailsTheRequest()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+        var host = new RecordingPaymentHost { Fails = true };
+
+        var reply = await harness.Gateway.HandleAsync(CallWith(CompletedEvent, host: host), CancellationToken.None);
+
+        Assert.Equal(200, reply.Status);
+        Assert.Equal("OK", TextOf(reply));
+        Assert.Contains(
+            harness.Log.Messages, message => message.Contains("InvalidOperationException", StringComparison.Ordinal));
+    }
+
+    /// <summary>A host without the payment capability is not asked and the event is acknowledged as before.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task HandleAsync_AcknowledgesWhenTheHostLacksThePaymentCapability()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Post, VerifyPath, HttpStatusCode.OK, """{"verification_status":"SUCCESS"}""");
+
+        var call = CallWith(CompletedEvent, host: new FakePluginHost());
+
+        var reply = await harness.Gateway.HandleAsync(call, CancellationToken.None);
+
+        Assert.Equal(200, reply.Status);
     }
 }

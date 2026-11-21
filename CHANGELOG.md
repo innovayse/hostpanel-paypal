@@ -6,6 +6,20 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-21
+
+### Added
+
+- A refund uses the transaction id the host passes in `RefundInstruction.TransactionId`, which is the capture id the plugin reported for the payment. The capture is refunded directly and the order is no longer read first. A payment the host holds no id for, or a host that does not fill it, takes the earlier path through the order.
+- The webhook asks the host to read the order an event names, through `IPluginHostPaymentApi.RequestOrderReadAsync`, for a capture event that carries an order id. It is only a hint the host may ignore: the plugin still never marks a payment paid itself, and a host without that capability, or one that fails the request, changes nothing in the answer to PayPal. A redelivered event does not ask twice, and disputes, which name no order, are only logged.
+- The payer's name (`PaymentInstruction.PayerName`) and billing country (`PaymentInstruction.BillingCountry`) prefill the PayPal sign-in and guest checkout through `payment_source.paypal.name` and `address.country_code`. The last word of the name is the surname and the words before it the given name; a single word is a surname only. A blank name, a part over 140 characters or a country that is not two letters is dropped instead of making PayPal refuse the order, and both values are part of the create order request id.
+- The invoice lines (`PaymentInstruction.Lines`) are sent as order items with an item total, so the payer sees them on the PayPal page. They are sent only when every line has a name, a whole quantity above zero and a price PayPal can write, and the lines add up to the amount charged exactly. Otherwise the order carries its single description as before, because the total may include tax or a credit that the lines do not show.
+
+### Not done
+
+- The payer's phone number is not sent: PayPal needs the country calling code and the national number as separate values, and the host gives the number as the client typed it.
+- The tax identification number and the due date are not sent: PayPal takes a tax id only for Brazilian taxpayer numbers, and an order has no due date.
+
 ## [1.2.0] - 2026-11-21
 
 ### Changed

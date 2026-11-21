@@ -33,8 +33,18 @@ internal static class PayPalRequestIds
     /// <param name="currencyAlpha">The alpha code of the currency.</param>
     /// <param name="returnUrl">The address the payer is returned to.</param>
     /// <param name="payerEmail">The payer's e-mail address as the host sent it, or <see langword="null"/>; it is hashed as cleaned by <see cref="PayPalPayerEmail.Clean(string?)"/>, the value sent in the body, and a changed one is a new request, since PayPal refuses one id used with another body.</param>
+    /// <param name="payerName">The payer's name as the host sent it, or <see langword="null"/>; hashed as split by <see
+    /// cref="PayPalPayerName.Parse(string?)"/>, the value sent in the body.</param>
+    /// <param name="billingCountry">The billing country as the host sent it, or <see langword="null"/>; hashed as
+    /// cleaned by <see cref="PayPalBillingCountry.Clean(string?)"/>, the value sent in the body.</param>
+    /// <param name="items">The order items the body carries, or <see langword="null"/> when it carries none; an item is
+    /// hashed with the length of its name, since a name may hold a line break.</param>
     /// <returns>The key, within PayPal's length limit.</returns>
-    public static string ForOrder(string orderNumber, long amountMinor, string currencyAlpha, string returnUrl, string? payerEmail = null)
+    public static string ForOrder(string orderNumber, long amountMinor, string currencyAlpha, string returnUrl,
+        string? payerEmail = null,
+        string? payerName = null,
+        string? billingCountry = null,
+        IReadOnlyList<PayPalOrderItem>? items = null)
     {
         var text = string.Join(
             FieldSeparator,
@@ -48,6 +58,24 @@ internal static class PayPalRequestIds
         if (PayPalPayerEmail.Clean(payerEmail) is { } email)
         {
             text += FieldSeparator + email;
+        }
+
+        // The same for the other optional members of the body: each is added only when it is sent, under a label so two
+        // members can never read as one, and an order without them keeps its earlier key.
+        if (PayPalPayerName.Parse(payerName) is { } name)
+        {
+            text += $"{FieldSeparator}name={name.GivenName}{FieldSeparator}{name.Surname}";
+        }
+
+        if (PayPalBillingCountry.Clean(billingCountry) is { } country)
+        {
+            text += $"{FieldSeparator}country={country}";
+        }
+
+        foreach (var item in items ?? [])
+        {
+            text += $"{FieldSeparator}item={item.Name.Length}:{item.Name}"
+                + $"{FieldSeparator}{item.Quantity}{FieldSeparator}{item.UnitAmountMinor}";
         }
 
         return $"hostpanel-{OrderPrefix}-{Digest(text)}";

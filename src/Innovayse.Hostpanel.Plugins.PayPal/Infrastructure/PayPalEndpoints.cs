@@ -50,11 +50,19 @@ internal static class PayPalEndpoints
         return $"{Order(orderId)}/capture";
     }
 
+    /// <summary>Gets the path of one capture.</summary>
+    /// <param name="captureId">The PayPal capture id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string Capture(string captureId)
+    {
+        return $"/v2/payments/captures/{Uri.EscapeDataString(captureId)}";
+    }
+
     /// <summary>Gets the path that refunds a capture.</summary>
     /// <param name="captureId">The PayPal capture id; escaped so it can never change the path.</param>
     /// <returns>The path.</returns>
     public static string RefundCapture(string captureId)
     {
-        return $"/v2/payments/captures/{Uri.EscapeDataString(captureId)}/refund";
+        return $"{Capture(captureId)}/refund";
     }
 }

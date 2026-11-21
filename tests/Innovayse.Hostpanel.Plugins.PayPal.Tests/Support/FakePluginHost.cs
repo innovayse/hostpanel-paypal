@@ -2,8 +2,9 @@ using Hostpanel.Sdk.Plugins.Host;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Tests.Support;
 
-/// <summary>A stand-in for the host facts a call carries: a callback never reads them, so every member refuses, and a test fails loudly if the plugin ever starts to.</summary>
-internal sealed class FakePluginHost : IPluginHostApi
+/// <summary>A stand-in for the host facts a call carries (not sealed, so a test host can add a capability on top): a
+/// callback never reads them, so every member refuses, and a test fails loudly if the plugin ever starts to.</summary>
+internal class FakePluginHost : IPluginHostApi
 {
     /// <inheritdoc/>
     public Task<PluginClientProfile?> GetProfileAsync(CancellationToken ct) => throw new NotSupportedException();

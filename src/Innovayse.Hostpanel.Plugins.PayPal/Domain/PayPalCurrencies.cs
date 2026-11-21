@@ -75,13 +75,7 @@ internal static class PayPalCurrencies
         }
 
         // PayPal takes fewer decimals than the minor unit for HUF and TWD, so the dropped digits must all be zero.
-        var droppedDigits = PluginMoney.GetMinorUnitDigits(currency.Numeric) - currency.WireDecimals;
-        var step = 1L;
-        for (var i = 0; i < droppedDigits; i++)
-        {
-            step *= 10;
-        }
-
+        var step = WireStep(currency);
         if (amountMinor % step != 0)
         {
             throw new ArgumentException(
@@ -90,6 +84,36 @@ internal static class PayPalCurrencies
         }
 
         return PluginMoney.ToDecimalText(amountMinor / step, currency.WireDecimals);
+    }
+
+    /// <summary>Tells whether an amount can be written to PayPal as it is, without rounding.</summary>
+    /// <param name="amountMinor">The amount in the host's minor units.</param>
+    /// <param name="currency">The currency the amount is in.</param>
+    /// <returns>
+    /// <see langword="true"/> for a positive amount with no fraction the currency cannot carry, the amounts
+    /// <see cref="ToValueText(long, PayPalCurrency)"/> accepts.
+    /// </returns>
+    public static bool CanWrite(long amountMinor, PayPalCurrency currency)
+    {
+        ArgumentNullException.ThrowIfNull(currency);
+        return amountMinor > 0 && amountMinor % WireStep(currency) == 0;
+    }
+
+    /// <summary>
+    /// Gets the factor between the host's minor unit and the finest unit PayPal takes for a currency.
+    /// </summary>
+    /// <param name="currency">The currency.</param>
+    /// <returns>A power of ten; one for a currency PayPal takes in full.</returns>
+    private static long WireStep(PayPalCurrency currency)
+    {
+        var droppedDigits = PluginMoney.GetMinorUnitDigits(currency.Numeric) - currency.WireDecimals;
+        var step = 1L;
+        for (var i = 0; i < droppedDigits; i++)
+        {
+            step *= 10;
+        }
+
+        return step;
     }
 
     /// <summary>Reads PayPal's decimal text back into minor units.</summary>

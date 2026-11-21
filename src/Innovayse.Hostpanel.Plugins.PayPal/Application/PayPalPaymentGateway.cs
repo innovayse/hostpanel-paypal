@@ -112,7 +112,14 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
             currency,
             GetConfig(PayPalConfigKeys.BrandName),
             PayPalRequestIds.ForOrder(
-                instruction.OrderNumber, instruction.AmountMinor, currency.Alpha, instruction.ReturnUrl, instruction.PayerEmail),
+                instruction.OrderNumber,
+                instruction.AmountMinor,
+                currency.Alpha,
+                instruction.ReturnUrl,
+                instruction.PayerEmail,
+                instruction.PayerName,
+                instruction.BillingCountry,
+                PayPalOrderItems.TryBuild(instruction.Lines, instruction.AmountMinor, currency)),
             ct);
 
         // The payer is sent to whatever address PayPal names; only a PayPal address may be handed to the host.
@@ -157,20 +164,29 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
     /// </remarks>
     public async Task<string> RefundAsync(string gatewayOrderId, long amountMinor, CancellationToken ct)
     {
-        return await RefundCoreAsync(gatewayOrderId, amountMinor, PayPalRequestIds.ForRefund(), false, ct);
+        return await RefundCoreAsync(gatewayOrderId, amountMinor, PayPalRequestIds.ForRefund(), false, null, ct);
     }
 
     /// <inheritdoc/>
     /// <remarks>
     /// The host's <see cref="RefundInstruction.RefundId"/> becomes the <c>PayPal-Request-Id</c>, so a retry of the same
     /// refund after a timeout or a crash gets PayPal's first answer back instead of a second refund. A capture the first
-    /// attempt already refunded in full is still found, so the retry reaches PayPal with the same id.
+    /// attempt already refunded in full is still found, so the retry reaches PayPal with the same id. When the host
+    /// holds the transaction id the plugin reported for the payment (<see cref="RefundInstruction.TransactionId"/>, the
+    /// PayPal capture id), that capture is read and refunded only when PayPal states it was taken for the order the
+    /// refund is asked for; otherwise nothing is sent. A payment recorded before the host kept it takes the lookup
+    /// through the order.
     /// </remarks>
     public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instruction);
         return await RefundCoreAsync(
-            instruction.GatewayOrderId, instruction.AmountMinor, PayPalRequestIds.ForRefund(instruction.RefundId), true, ct);
+            instruction.GatewayOrderId,
+            instruction.AmountMinor,
+            PayPalRequestIds.ForRefund(instruction.RefundId),
+            true,
+            instruction.TransactionId,
+            ct);
     }
 
     /// <inheritdoc/>
@@ -272,14 +288,24 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
     /// <param name="amountMinor">The amount in minor units.</param>
     /// <param name="requestId">The <c>PayPal-Request-Id</c> of the refund.</param>
     /// <param name="includeFullyRefunded">Whether a capture already refunded in full still counts, for the retry of a refund.</param>
+    /// <param name="transactionId">
+    /// The PayPal capture id the host recorded for the payment; when it is not blank that capture is read and refunded
+    /// only if it belongs to the order, otherwise the capture is found through the order.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The PayPal refund id; the same one on a repeat under the same request id.</returns>
     /// <exception cref="ArgumentException"><paramref name="gatewayOrderId"/> is empty.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="amountMinor"/> is not above zero.</exception>
-    /// <exception cref="InvalidOperationException">The order has no capture that can be refunded.</exception>
+    /// <exception cref="InvalidOperationException">The order has no capture that can be refunded, the transaction does
+    /// not belong to the order, or the capture's currency is not one PayPal settles in.</exception>
     /// <exception cref="PayPalApiException">PayPal refused the refund or could not be reached, or the refund did not happen.</exception>
     private async Task<string> RefundCoreAsync(
-        string gatewayOrderId, long amountMinor, string requestId, bool includeFullyRefunded, CancellationToken ct)
+        string gatewayOrderId,
+        long amountMinor,
+        string requestId,
+        bool includeFullyRefunded,
+        string? transactionId,
+        CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
         if (amountMinor <= 0)
@@ -288,8 +314,23 @@ public sealed class PayPalPaymentGateway : PaymentGatewayBase, IPaymentPlugin, I
         }
 
         var client = CreateClient();
-        var order = await client.GetOrderAsync(gatewayOrderId, ct);
-        var capture = PayPalOrderStatusMapper.FindRefundableCapture(order, includeFullyRefunded);
+        PayPalCapture? capture;
+        if (string.IsNullOrWhiteSpace(transactionId))
+        {
+            var order = await client.GetOrderAsync(gatewayOrderId, ct);
+            capture = PayPalOrderStatusMapper.FindRefundableCapture(order, includeFullyRefunded);
+        }
+        else
+        {
+            // The host's transaction id is only a claim: the capture is refunded only when PayPal says it was taken for
+            // the order the refund is asked for, so a mistaken or forged id never refunds another order's payment.
+            capture = await client.GetCaptureAsync(transactionId, ct);
+            if (!string.Equals(capture.OrderId, gatewayOrderId, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("PayPal: the transaction does not belong to the order.");
+            }
+        }
+
         var currency = PayPalCurrencies.FromAlpha(capture?.CurrencyCode);
         if (capture?.Id is null || currency is null)
         {

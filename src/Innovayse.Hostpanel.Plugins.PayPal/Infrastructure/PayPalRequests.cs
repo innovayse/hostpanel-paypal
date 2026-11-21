@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain;
@@ -79,6 +80,35 @@ internal static class PayPalRequests
             paypal["email_address"] = email;
         }
 
+        if (PayPalPayerName.Parse(instruction.PayerName) is { } name)
+        {
+            var wireName = new JsonObject { ["surname"] = name.Surname };
+            if (name.GivenName is not null)
+            {
+                wireName["given_name"] = name.GivenName;
+            }
+
+            paypal["name"] = wireName;
+        }
+
+        if (PayPalBillingCountry.Clean(instruction.BillingCountry) is { } country)
+        {
+            // The country alone is a valid address for PayPal; it prefills the guest checkout.
+            paypal["address"] = new JsonObject { ["country_code"] = country };
+        }
+
+        if (PayPalOrderItems.TryBuild(instruction.Lines, instruction.AmountMinor, currency) is { } items)
+        {
+            // PayPal requires the item total to equal the sum of the items, which TryBuild has already checked.
+            unit["items"] = new JsonArray(items.Select(item => (JsonNode)Item(currency, item)).ToArray());
+            unit["amount"] = new JsonObject
+            {
+                ["currency_code"] = currency.Alpha,
+                ["value"] = PayPalCurrencies.ToValueText(instruction.AmountMinor, currency),
+                ["breakdown"] = new JsonObject { ["item_total"] = Money(currency, instruction.AmountMinor) },
+            };
+        }
+
         var body = new JsonObject
         {
             ["intent"] = CaptureIntent,
@@ -124,6 +154,20 @@ internal static class PayPalRequests
         }
 
         return System.Text.Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    /// <summary>Builds one order item.</summary>
+    /// <param name="currency">The currency of the order.</param>
+    /// <param name="item">The item.</param>
+    /// <returns>The JSON object, with the quantity as the string PayPal takes.</returns>
+    private static JsonObject Item(PayPalCurrency currency, PayPalOrderItem item)
+    {
+        return new JsonObject
+        {
+            ["name"] = item.Name,
+            ["quantity"] = item.Quantity.ToString(CultureInfo.InvariantCulture),
+            ["unit_amount"] = Money(currency, item.UnitAmountMinor),
+        };
     }
 
     /// <summary>Builds a PayPal money object.</summary>

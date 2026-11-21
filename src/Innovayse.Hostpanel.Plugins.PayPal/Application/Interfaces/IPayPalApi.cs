@@ -29,6 +29,14 @@ internal interface IPayPalApi
     /// <returns>The order with its capture.</returns>
     Task<PayPalOrder> CaptureOrderAsync(string orderId, CancellationToken ct);
 
+    /// <summary>
+    /// Reads a capture on its own, which is the only read that states the order the capture belongs to.
+    /// </summary>
+    /// <param name="captureId">The PayPal capture id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The capture.</returns>
+    Task<PayPalCapture> GetCaptureAsync(string captureId, CancellationToken ct);
+
     /// <summary>Refunds a capture, fully or partly.</summary>
     /// <param name="captureId">The PayPal capture id.</param>
     /// <param name="currency">The currency of the capture.</param>
