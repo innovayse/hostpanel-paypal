@@ -1,4 +1,3 @@
-using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Tests.Domain;
