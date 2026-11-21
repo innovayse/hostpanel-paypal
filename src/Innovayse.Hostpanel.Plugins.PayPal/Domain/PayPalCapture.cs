@@ -6,4 +6,13 @@ namespace Innovayse.Hostpanel.Plugins.PayPal.Domain;
 /// <param name="CurrencyCode">The alphabetic ISO 4217 currency code of the captured amount, when PayPal stated it.</param>
 /// <param name="Value">The captured amount as decimal text with a dot, when PayPal stated it.</param>
 /// <param name="PendingReason">The reason word PayPal gives when it holds the capture (for example <c>ECHECK</c>), or <see langword="null"/>.</param>
-internal sealed record PayPalCapture(string? Id, string? Status, string? CurrencyCode, string? Value, string? PendingReason = null);
+/// <param name="OrderId">
+/// The id of the order the capture was taken for; stated only when the capture is read on its own.
+/// </param>
+internal sealed record PayPalCapture(
+    string? Id,
+    string? Status,
+    string? CurrencyCode,
+    string? Value,
+    string? PendingReason = null,
+    string? OrderId = null);

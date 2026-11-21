@@ -134,6 +134,21 @@ internal sealed class PayPalApiClient : IPayPalApi
 
     /// <inheritdoc/>
     /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task<PayPalCapture> GetCaptureAsync(string captureId, CancellationToken ct)
+    {
+        var text = await SendAuthorizedAsync(
+            HttpMethod.Get,
+            PayPalEndpoints.Capture(captureId),
+            "show capture",
+            null,
+            null,
+            fullRepresentation: false,
+            ct);
+        return Read<PayPalCaptureWire>(text, "show capture").ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
     public async Task<PayPalRefund> RefundCaptureAsync(
         string captureId, PayPalCurrency currency, long amountMinor, string requestId, CancellationToken ct)
     {

@@ -138,4 +138,78 @@ public class PayPalRefundIdempotencyTests
 
         Assert.Empty(harness.Handler.Requests);
     }
+
+    /// <summary>With the host's transaction id the capture is read, found to belong to the order, and refunded, with no
+    /// order read.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_WithATransactionIdOfTheOrderRefundsThatCaptureWithoutReadingTheOrder()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Get, PayPalSamples.CaptureReadPath, HttpStatusCode.OK, PayPalSamples.CaptureRead());
+        harness.Handler.Reply(HttpMethod.Post, PayPalSamples.RefundPath, HttpStatusCode.Created, RefundDone);
+        var instruction = new RefundInstruction(PayPalSamples.OrderId, 400, RefundId, AlreadyRefundedMinor: 0)
+        {
+            TransactionId = PayPalSamples.CaptureId,
+        };
+
+        var reference = await harness.Gateway.RefundAsync(instruction, CancellationToken.None);
+
+        Assert.Equal("1JU08902781691411", reference);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, PayPalSamples.OrderPath));
+        var refund = harness.Handler.Requests.Single(r => r.Path == PayPalSamples.RefundPath);
+        Assert.Equal("hostpanel-refund-" + RefundId, refund.Headers["PayPal-Request-Id"]);
+        Assert.Contains("\"currency_code\":\"USD\"", refund.Body, StringComparison.Ordinal);
+        Assert.Contains("4.00", refund.Body, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A capture that PayPal links to another order, or to none, is never refunded: the host's transaction id is only a
+    /// claim, so nothing is sent to the refund endpoint.
+    /// </summary>
+    /// <param name="linkedOrderId">The order id PayPal states for the capture; null when it states none.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("OTHER6ORDER0ID")]
+    [InlineData(null)]
+    public async Task RefundAsync_WithATransactionIdOfAnotherOrderRefusesAndSendsNoRefund(string? linkedOrderId)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Get, PayPalSamples.CaptureReadPath, HttpStatusCode.OK, PayPalSamples.CaptureRead(linkedOrderId));
+        var instruction = new RefundInstruction(PayPalSamples.OrderId, 400, RefundId, AlreadyRefundedMinor: 0)
+        {
+            TransactionId = PayPalSamples.CaptureId,
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Gateway.RefundAsync(instruction, CancellationToken.None));
+
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, PayPalSamples.RefundPath));
+    }
+
+    /// <summary>A transaction id of the host that is null, empty or blank counts as none: the order is read and its
+    /// capture is found.</summary>
+    /// <param name="transactionId">The value the host passed.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task RefundAsync_WithoutAUsableTransactionIdReadsTheOrderFirst(string? transactionId)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured());
+        harness.Handler.Reply(HttpMethod.Post, PayPalSamples.RefundPath, HttpStatusCode.Created, RefundDone);
+        var instruction = new RefundInstruction(PayPalSamples.OrderId, 400, RefundId, AlreadyRefundedMinor: 0)
+        {
+            TransactionId = transactionId,
+        };
+
+        await harness.Gateway.RefundAsync(instruction, CancellationToken.None);
+
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Get, PayPalSamples.OrderPath));
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, PayPalSamples.RefundPath));
+    }
 }

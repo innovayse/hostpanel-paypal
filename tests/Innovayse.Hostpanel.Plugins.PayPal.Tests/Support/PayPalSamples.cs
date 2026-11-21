@@ -15,6 +15,9 @@ internal static class PayPalSamples
     /// <summary>The path that captures the sample order.</summary>
     public const string CapturePath = OrderPath + "/capture";
 
+    /// <summary>The path that reads the sample capture on its own.</summary>
+    public const string CaptureReadPath = "/v2/payments/captures/" + CaptureId;
+
     /// <summary>The path that refunds the sample capture.</summary>
     public const string RefundPath = "/v2/payments/captures/" + CaptureId + "/refund";
 
@@ -84,6 +87,21 @@ internal static class PayPalSamples
         return $$$"""
             {"id":"{{{orderId}}}","status":"{{{orderStatus}}}","purchase_units":[{"reference_id":"default","payments":{"captures":[{{{capture}}}]}}]}
             """;
+    }
+
+    /// <summary>Builds the answer to reading the sample capture on its own, with the ids PayPal links to it.</summary>
+    /// <param name="orderId">
+    /// The order id PayPal states in <c>supplementary_data.related_ids</c>; <see langword="null"/> leaves the
+    /// supplementary data out.
+    /// </param>
+    /// <returns>The JSON.</returns>
+    public static string CaptureRead(string? orderId = OrderId)
+    {
+        var supplementary = orderId is null
+            ? string.Empty
+            : $",\"supplementary_data\":{{\"related_ids\":{{\"order_id\":\"{orderId}\"}}}}";
+        return "{\"id\":\"" + CaptureId + "\",\"status\":\"COMPLETED\","
+            + "\"amount\":{\"currency_code\":\"USD\",\"value\":\"10.50\"}" + supplementary + "}";
     }
 
     /// <summary>Builds a PayPal error body.</summary>

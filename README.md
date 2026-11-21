@@ -25,7 +25,7 @@ external plugin: a separate .NET class library that references only the publishe
 | Read the status | `GET /v2/checkout/orders/{id}` | Only reads, so it never moves money: pending until the payer approves, and an approved order stays pending until the return step captures it. A completed capture is `Paid` with the capture id as transaction id and the captured amount and currency, which the host compares with the invoice. A capture without a positive amount, a currency PayPal settles in or an id, and an order whose id is not the one asked for, stay pending with a warning. |
 | Capture on return | `GET` order, then `POST /v2/checkout/orders/{id}/capture` | `CompleteAsync` (`IPaymentReturnPlugin`, the `paymentReturn` capability) is the step that takes the money, called by the host when the payer comes back. An approved order is captured with a stable `PayPal-Request-Id`; one captured earlier, or captured meanwhile, is read and not captured twice; a funding source PayPal declines is `Declined`. The `token` and `PayerID` the payer's browser brings back are not read: the order captured is the one the host stored. |
 | Connection check | `POST /v1/oauth2/token` | `IPluginStatus` asks PayPal for a fresh access token with the saved credentials for the admin's Test connection: healthy when accepted and a webhook id is saved, degraded without a webhook id, unavailable when the credentials, the mode or PayPal fail. The report is a fixed sentence. |
-| Refund | `GET` order, then `POST /v2/payments/captures/{id}/refund` | Full or partial, in the capture's currency. The host's refund id is the `PayPal-Request-Id`, so a retry cannot refund twice (see "Refunds and cancelling"). A `FAILED` or `CANCELLED` refund is raised, never reported as done. A `PENDING` refund is accepted. |
+| Refund | `POST /v2/payments/captures/{id}/refund`, after a `GET` of the order when the host passes no transaction id | Full or partial, in the capture's currency (the configured currency when the host passes the capture id). The host's refund id is the `PayPal-Request-Id`, so a retry cannot refund twice (see "Refunds and cancelling"). A `FAILED` or `CANCELLED` refund is raised, never reported as done. A `PENDING` refund is accepted. |
 | Receive a webhook | `POST /v1/notifications/verify-webhook-signature` | Delivered by the host to the plugin's callback route; see "Webhooks" below. |
 
 Status mapping: order `COMPLETED` with capture `COMPLETED` or `PARTIALLY_REFUNDED` is paid; capture `PENDING` and every
@@ -88,12 +88,16 @@ What the plugin does with a delivery:
 
 The webhook is handled by `PayPalWebhookEndpoint`, an internal type of the plugin; it reads only what it records and logs (event id, type, order id, the state the event implies and a plain reason code).
 
+When a verified capture event names its order, the endpoint also asks the host to read that order now (`IPluginHostPaymentApi.RequestOrderReadAsync`). It is a hint the host may ignore: the plugin never marks a payment paid itself, a host without the capability or one that fails the request changes nothing in the answer to PayPal, a redelivered event does not ask twice, and disputes, which name no order, are only logged.
+
 ## Refunds and cancelling
 
 The host calls `RefundAsync(RefundInstruction)`. Its `RefundId` is sent to PayPal as the `PayPal-Request-Id`
 (`hostpanel-refund-<RefundId>`), so a retried refund returns the first refund instead of making a second one. A retry of a
 refund that already took the whole capture still reaches PayPal with the same id, so it gets the first answer back. The
 overload without a refund id keeps a fresh request id on every call.
+
+When the host passes the transaction id it recorded for the payment (`RefundInstruction.TransactionId`, the capture id this plugin reported when the payment was paid), that capture is refunded directly and the order is not read. For a payment recorded without one, or on a host that does not fill it, the plugin reads the order and finds the capture as before.
 
 The plugin does not implement `IPaymentCancelPlugin`. Orders are created with the `CAPTURE` intent, and PayPal has no void
 for an order that was not captured; a void exists only for an authorization, which this plugin never makes. An order the
@@ -104,9 +108,15 @@ therefore never asks this plugin to cancel.
 
 When the host passes the payer's e-mail address (`PaymentInstruction.PayerEmail`), it goes to PayPal as `payment_source.paypal.email_address` and prefills the PayPal sign-in. An address without an at sign, with white space, or longer than 254 characters is dropped instead of making PayPal refuse the order. A changed address is a new `PayPal-Request-Id`, since PayPal refuses one id used with another body.
 
+## The payer's name, country and the invoice lines
+
+When the host passes them, `PaymentInstruction.PayerName` and `BillingCountry` go to `payment_source.paypal` as `name` (the last word is the surname, the rest the given name, a single word a surname only) and `address.country_code`, and prefill the PayPal checkout. A value PayPal would refuse (a blank name, a name part over 140 characters, a country that is not two letters) is dropped. Both are part of the create order `PayPal-Request-Id`. The phone number, tax id and due date are not sent (see the changelog).
+
+`PaymentInstruction.Lines` become `purchase_units[0].items` with `amount.breakdown.item_total`, but only when every line has a name, a whole quantity above zero and a price PayPal can write, and the lines add up to the amount charged exactly. Otherwise the order carries its single description, since PayPal refuses an item total that is not the exact sum of the items and the plugin never invents a breakdown.
+
 ## Not covered
 
-Waiting for an SDK change: reacting to disputes, reversals and refunds in the host (a refunded, reversed and disputed payment state, or a plugin-raised payment event, and `TransactionId` on a refund instruction), a shared header and plain text reply helper for callbacks, and host support for the `Redirect` reply and browser step pages. Not done because they need a live account, a host screen or an owner decision: saving a PayPal account for renewals (Vault v3 mapped to `IStoredCredentialPlugin`), the Disputes API (`/v1/customer/disputes`), settlement reconciliation through `/v1/reporting/transactions`, and `intent=AUTHORIZE` for holds.
+Waiting for an SDK change: reacting to disputes, reversals and refunds in the host (a refunded, reversed and disputed payment state, or a plugin-raised payment event), a shared header and plain text reply helper for callbacks, and host support for the `Redirect` reply and browser step pages. Not done because they need a live account, a host screen or an owner decision: saving a PayPal account for renewals (Vault v3 mapped to `IStoredCredentialPlugin`), the Disputes API (`/v1/customer/disputes`), settlement reconciliation through `/v1/reporting/transactions`, and `intent=AUTHORIZE` for holds.
 
 ## Install
 

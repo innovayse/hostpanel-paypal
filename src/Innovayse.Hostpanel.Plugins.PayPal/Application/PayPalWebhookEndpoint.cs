@@ -1,6 +1,7 @@
 using System.Text;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Host;
 using Hostpanel.Sdk.Plugins.Store;
 using Innovayse.Hostpanel.Plugins.PayPal.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain.Enums;
@@ -19,7 +20,10 @@ namespace Innovayse.Hostpanel.Plugins.PayPal.Application;
 /// The SDK gives a callback no way to settle a payment, so the event never decides a payment's state: payments settle
 /// through <see cref="PayPalPaymentGateway.GetStatusAsync(string, CancellationToken)"/>, which the host's reconciliation polls and which always reads
 /// PayPal's own state. A verified event is recorded once in the plugin store, for a limited time, and logged; disputes
-/// are logged as warnings, since the host has no way to receive them.
+/// are logged as warnings, since the host has no way to receive them. When an event names an order and the host offers
+/// <see cref="IPluginHostPaymentApi"/>, the endpoint also asks the host to read that order now. That is only a hint
+/// the host may ignore: the host reads the order through <c>GetStatusAsync</c> and the plugin never marks anything paid
+/// itself.
 /// </remarks>
 internal sealed class PayPalWebhookEndpoint
 {
@@ -125,7 +129,42 @@ internal sealed class PayPalWebhookEndpoint
             webhookEvent.State,
             webhookEvent.GatewayOrderId,
             webhookEvent.Reason);
+        await RequestOrderReadAsync(call.Host, webhookEvent.GatewayOrderId, eventId, ct);
         return Text(200, Acknowledged);
+    }
+
+    /// <summary>
+    /// Asks the host to read the order an event names, when the event names one and the host can be asked. Called only
+    /// for the first delivery of an event, so a redelivery does not ask twice. A refusal or a failure of the host never
+    /// changes the answer to PayPal: the event is already recorded, and the host reads pending orders on its own
+    /// schedule.
+    /// </summary>
+    /// <param name="host">The host API of the call.</param>
+    /// <param name="gatewayOrderId">The order id of the event, or <see langword="null"/> for an event that names none,
+    /// such as a dispute.</param>
+    /// <param name="eventId">The event id, for the log.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when the host has taken the request or it was not made.</returns>
+    private async Task RequestOrderReadAsync(
+        IPluginHostApi host, string? gatewayOrderId, string eventId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(gatewayOrderId) || host is not IPluginHostPaymentApi paymentHost)
+        {
+            return;
+        }
+
+        try
+        {
+            await paymentHost.RequestOrderReadAsync(gatewayOrderId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The type only: the message of a host failure is not for a log of this plugin.
+            _logger.LogWarning(
+                "The host did not take the request to read the order of PayPal event {EventId}: {ExceptionType}",
+                eventId,
+                ex.GetType().Name);
+        }
     }
 
     /// <summary>
