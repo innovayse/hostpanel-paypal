@@ -235,3 +235,7 @@ with a sandbox REST app and a sandbox buyer account before going live:
   and its debug id only.
 - PayPal order and capture ids are escaped before they are put in a path.
 - Report vulnerabilities privately to Innovayse; do not open a public issue with credentials in it.
+
+## Brand assets
+
+The PayPal monogram in `assets/icon.svg` and on the marketplace cover is the official mark published by PayPal, the PayPal Monogram download at https://newsroom.paypal-corp.com/download/PayPal-Monogram-Logo-2024.zip (from https://newsroom.paypal-corp.com/media-resources). The download holds PNG files only, so the icon is the same mark as a vector, in the three colours of the published monogram (#002991, #008CFF and #60CDFF). The name and logo belong to their owner. They are used here only to identify the integration, and they do not mean the owner endorses this plugin. The plugin's licence does not cover the logo.
