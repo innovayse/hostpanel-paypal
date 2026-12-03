@@ -83,6 +83,8 @@ internal static class PayPalSamples
     /// <param name="orderId">The order id PayPal answers with.</param>
     /// <param name="captureId">The capture id PayPal answers with; <see langword="null"/> leaves the <c>id</c> out of the capture.</param>
     /// <param name="pendingReason">The reason word PayPal gives for a held capture; <see langword="null"/> sends no status details.</param>
+    /// <param name="vaultId">The payment token id the order reports as saved; <see langword="null"/> leaves the payment source out.</param>
+    /// <param name="vaultStatus">The vault status word.</param>
     /// <returns>The JSON.</returns>
     public static string Captured(
         string captureStatus = "COMPLETED",
