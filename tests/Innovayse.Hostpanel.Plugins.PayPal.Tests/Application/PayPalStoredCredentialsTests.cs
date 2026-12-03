@@ -100,7 +100,7 @@ public class PayPalStoredCredentialsTests
         await Assert.ThrowsAsync<ArgumentException>(
             () => Stored(harness).BeginSaveMethodAsync(new SaveMethodContext("../other?x=1", ReturnUrl), CancellationToken.None));
 
-        Assert.Empty(harness.Handler.Requests.Where(r => r.Path == PayPalSamples.SetupTokensPath));
+        Assert.DoesNotContain(harness.Handler.Requests, r => r.Path == PayPalSamples.SetupTokensPath);
     }
 
     /// <summary>An approved setup token becomes a payment token, once, and the saved account is a wallet that does not expire.</summary>
@@ -328,7 +328,7 @@ public class PayPalStoredCredentialsTests
         var result = await Stored(harness).ChargeAsync(Charge(currency: "978"), CancellationToken.None);
 
         Assert.Equal(StoredChargeOutcome.Declined, result.Outcome);
-        Assert.Empty(harness.Handler.Requests.Where(r => r.Path == PayPalSamples.OrdersPath));
+        Assert.DoesNotContain(harness.Handler.Requests, r => r.Path == PayPalSamples.OrdersPath);
     }
 
     /// <summary>A charge PayPal refuses (HTTP 422) is a declined outcome, never an exception.</summary>
@@ -357,7 +357,7 @@ public class PayPalStoredCredentialsTests
         harness.Handler.Reply(
             HttpMethod.Post, PayPalSamples.OrdersPath, HttpStatusCode.InternalServerError, PayPalSamples.Error("INTERNAL_SERVER_ERROR"));
 
-        await Assert.ThrowsAsync<Infrastructure.Exceptions.PayPalApiException>(() => Stored(harness).ChargeAsync(Charge(), CancellationToken.None));
+        await Assert.ThrowsAsync<global::Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Exceptions.PayPalApiException>(() => Stored(harness).ChargeAsync(Charge(), CancellationToken.None));
     }
 
     /// <summary>A charge PayPal asks the payer to confirm needs the payer: the outcome carries the PayPal page.</summary>

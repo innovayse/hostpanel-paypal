@@ -176,7 +176,7 @@ public class PayPalVaultAndReversalTests
 
         if (expected is null)
         {
-            await Assert.ThrowsAsync<Infrastructure.Exceptions.PayPalApiException>(
+            await Assert.ThrowsAsync<global::Innovayse.Hostpanel.Plugins.PayPal.Infrastructure.Exceptions.PayPalApiException>(
                 () => gateway.GetRefundStateAsync(instruction, "R-1", CancellationToken.None));
             return;
         }
