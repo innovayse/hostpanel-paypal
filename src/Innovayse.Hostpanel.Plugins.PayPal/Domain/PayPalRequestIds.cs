@@ -16,6 +16,15 @@ internal static class PayPalRequestIds
     /// <summary>The prefix of the key of a refund call.</summary>
     public const string RefundPrefix = "refund";
 
+    /// <summary>The prefix of the key of a charge to a saved account.</summary>
+    public const string VaultChargePrefix = "vault-charge";
+
+    /// <summary>The prefix of the key that exchanges a setup token.</summary>
+    public const string PaymentTokenPrefix = "vault-token";
+
+    /// <summary>The prefix of the key that opens a save-method session.</summary>
+    public const string SetupTokenPrefix = "vault-setup";
+
     /// <summary>The longest <c>PayPal-Request-Id</c> PayPal accepts.</summary>
     private const int MaxLength = 108;
 
@@ -39,12 +48,14 @@ internal static class PayPalRequestIds
     /// cleaned by <see cref="PayPalBillingCountry.Clean(string?)"/>, the value sent in the body.</param>
     /// <param name="items">The order items the body carries, or <see langword="null"/> when it carries none; an item is
     /// hashed with the length of its name, since a name may hold a line break.</param>
+    /// <param name="vaultCustomerId">The vault customer id the body saves the method under, or <see langword="null"/> when the payment does not save it.</param>
     /// <returns>The key, within PayPal's length limit.</returns>
     public static string ForOrder(string orderNumber, long amountMinor, string currencyAlpha, string returnUrl,
         string? payerEmail = null,
         string? payerName = null,
         string? billingCountry = null,
-        IReadOnlyList<PayPalOrderItem>? items = null)
+        IReadOnlyList<PayPalOrderItem>? items = null,
+        string? vaultCustomerId = null)
     {
         var text = string.Join(
             FieldSeparator,
@@ -72,6 +83,12 @@ internal static class PayPalRequestIds
             text += $"{FieldSeparator}country={country}";
         }
 
+        if (vaultCustomerId is not null)
+        {
+            // A payment that also saves the method is another request than one that does not: PayPal refuses one id used with another body.
+            text += $"{FieldSeparator}vault={vaultCustomerId}";
+        }
+
         foreach (var item in items ?? [])
         {
             text += $"{FieldSeparator}item={item.Name.Length}:{item.Name}"
@@ -79,6 +96,39 @@ internal static class PayPalRequestIds
         }
 
         return $"hostpanel-{OrderPrefix}-{Digest(text)}";
+    }
+
+    /// <summary>
+    /// Builds the key of a charge to a saved account from the host's idempotency key. The host reuses its key on every
+    /// retry of one attempt, so a retry gets the first order back instead of charging again.
+    /// </summary>
+    /// <param name="idempotencyKey">The host's key, opaque ASCII of at most 64 characters.</param>
+    /// <returns>The key, within PayPal's length limit.</returns>
+    /// <exception cref="ArgumentException"><paramref name="idempotencyKey"/> is null, empty or white space.</exception>
+    public static string ForVaultCharge(string idempotencyKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+        return $"hostpanel-{VaultChargePrefix}-{Digest(idempotencyKey)}";
+    }
+
+    /// <summary>
+    /// Builds the key that exchanges one setup token for a payment token; exchanging the same token twice answers the
+    /// first payment token.
+    /// </summary>
+    /// <param name="setupTokenId">The setup token id.</param>
+    /// <returns>The key, within PayPal's length limit.</returns>
+    /// <exception cref="ArgumentException"><paramref name="setupTokenId"/> is null, empty or white space.</exception>
+    public static string ForPaymentToken(string setupTokenId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(setupTokenId);
+        return $"hostpanel-{PaymentTokenPrefix}-{Digest(setupTokenId)}";
+    }
+
+    /// <summary>Builds the key that opens one save-method session; every session is a new operation.</summary>
+    /// <returns>The key.</returns>
+    public static string ForSetupToken()
+    {
+        return For(SetupTokenPrefix, Guid.NewGuid().ToString("N"));
     }
 
     /// <summary>Builds the key for capturing an order; capturing the same order twice is the same operation.</summary>

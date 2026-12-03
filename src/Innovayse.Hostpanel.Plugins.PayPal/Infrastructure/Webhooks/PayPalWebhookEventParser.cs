@@ -23,7 +23,8 @@ internal sealed class PayPalWebhookEventParser : IPayPalWebhookEventReader
             }
 
             var resource = root.TryGetProperty("resource", out var r) && r.ValueKind == JsonValueKind.Object ? r : (JsonElement?)null;
-            return new PayPalWebhookEvent(Text(root, "id"), eventType, OrderIdOf(resource), StateOf(eventType), ReasonOf(eventType, resource));
+            return new PayPalWebhookEvent(
+                Text(root, "id"), eventType, OrderIdOf(resource), StateOf(eventType), ReasonOf(eventType, resource), CaptureIdOf(eventType, resource));
         }
         catch (JsonException)
         {
@@ -58,6 +59,33 @@ internal sealed class PayPalWebhookEventParser : IPayPalWebhookEventReader
         }
 
         return PayPalReasonCode.Clean(reason);
+    }
+
+    /// <summary>
+    /// Finds the capture an event is about: the <c>resource.id</c> of a capture event, or the seller transaction of the first
+    /// disputed transaction of a dispute, which is the capture id of this plugin's payments.
+    /// </summary>
+    /// <param name="eventType">The event type.</param>
+    /// <param name="resource">The <c>resource</c> object, if the event has one.</param>
+    /// <returns>The capture id, or <see langword="null"/>.</returns>
+    private static string? CaptureIdOf(string eventType, JsonElement? resource)
+    {
+        if (resource is not { } res)
+        {
+            return null;
+        }
+
+        if (eventType is PayPalWebhookEventTypes.DisputeCreated or PayPalWebhookEventTypes.DisputeUpdated or PayPalWebhookEventTypes.DisputeResolved)
+        {
+            return res.TryGetProperty("disputed_transactions", out var transactions)
+                && transactions.ValueKind == JsonValueKind.Array
+                && transactions.GetArrayLength() > 0
+                && transactions[0].ValueKind == JsonValueKind.Object
+                    ? Text(transactions[0], "seller_transaction_id")
+                    : null;
+        }
+
+        return Text(res, "id");
     }
 
     /// <summary>Finds the order id in <c>resource.supplementary_data.related_ids.order_id</c>.</summary>

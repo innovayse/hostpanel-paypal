@@ -36,8 +36,11 @@ internal sealed class GatewayHarness
 
         Handler.Reply(HttpMethod.Post, "/v1/oauth2/token", HttpStatusCode.OK, PayPalSamples.Token);
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
-        Gateway = new PayPalPaymentGateway(configuration, Log, new HttpClient(Handler));
+        Gateway = new PayPalPaymentGateway(configuration, Log, new HttpClient(Handler), Store);
     }
+
+    /// <summary>Gets the plugin-wide store the gateway keeps its markers in.</summary>
+    public FakePluginStore Store { get; } = new();
 
     /// <summary>Gets the logger the gateway writes to; it keeps every line.</summary>
     public RecordingLogger Log { get; } = new();

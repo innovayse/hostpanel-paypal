@@ -58,4 +58,76 @@ internal interface IPayPalApi
     /// <param name="ct">Cancellation token.</param>
     /// <returns><see langword="true"/> only when PayPal confirmed the signature.</returns>
     Task<bool> VerifyWebhookSignatureAsync(string webhookId, PayPalWebhookDelivery delivery, CancellationToken ct);
+
+    /// <summary>Reads a refund on its own, to learn whether one PayPal accepted earlier has settled.</summary>
+    /// <param name="refundId">The PayPal refund id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The refund.</returns>
+    Task<PayPalRefund> GetRefundAsync(string refundId, CancellationToken ct);
+
+    /// <summary>Opens a vault session in which the payer approves saving a PayPal account.</summary>
+    /// <param name="customerId">The vault customer id the saved account is kept under.</param>
+    /// <param name="returnUrl">The address the payer is returned to.</param>
+    /// <param name="brandName">The name shown on PayPal's page, or <see langword="null"/> for the account's own.</param>
+    /// <param name="requestId">The idempotency key of the session.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The setup token, with the page to send the payer to.</returns>
+    Task<PayPalSetupToken> CreateSetupTokenAsync(
+        string customerId, string returnUrl, string? brandName, string requestId, CancellationToken ct);
+
+    /// <summary>Reads a setup token.</summary>
+    /// <param name="setupTokenId">The setup token id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The setup token, or <see langword="null"/> when PayPal does not know it.</returns>
+    Task<PayPalSetupToken?> GetSetupTokenAsync(string setupTokenId, CancellationToken ct);
+
+    /// <summary>Exchanges an approved setup token for a payment token. The call is idempotent for one setup token.</summary>
+    /// <param name="setupTokenId">The approved setup token id.</param>
+    /// <param name="requestId">The idempotency key of the exchange.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The payment token.</returns>
+    Task<PayPalPaymentToken> CreatePaymentTokenAsync(string setupTokenId, string requestId, CancellationToken ct);
+
+    /// <summary>Reads a payment token.</summary>
+    /// <param name="paymentTokenId">The payment token id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The payment token, or <see langword="null"/> when PayPal does not know it.</returns>
+    Task<PayPalPaymentToken?> GetPaymentTokenAsync(string paymentTokenId, CancellationToken ct);
+
+    /// <summary>Lists the saved PayPal accounts of a vault customer, reading every page.</summary>
+    /// <param name="customerId">The vault customer id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The saved accounts; empty when there are none. Another kind of saved method is left out.</returns>
+    Task<IReadOnlyList<PayPalPaymentToken>> ListPaymentTokensAsync(string customerId, CancellationToken ct);
+
+    /// <summary>Deletes a payment token. Deleting one PayPal no longer knows is not an error.</summary>
+    /// <param name="paymentTokenId">The payment token id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when the token is gone.</returns>
+    Task DeletePaymentTokenAsync(string paymentTokenId, CancellationToken ct);
+
+    /// <summary>Charges a saved PayPal account with an immediate capture, without the payer.</summary>
+    /// <param name="paymentTokenId">The payment token id.</param>
+    /// <param name="currency">The currency of the amount.</param>
+    /// <param name="amountMinor">The amount in minor units.</param>
+    /// <param name="invoiceReference">The host's invoice reference.</param>
+    /// <param name="returnUrl">The address the payer returns to when PayPal asks them to confirm, or <see langword="null"/>.</param>
+    /// <param name="requestId">The idempotency key of the charge; the same key returns the first order.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The order, or <see langword="null"/> when PayPal refused to create it (an HTTP 422, such as a declined account).</returns>
+    Task<PayPalOrder?> ChargePaymentTokenAsync(
+        string paymentTokenId,
+        PayPalCurrency currency,
+        long amountMinor,
+        string invoiceReference,
+        string? returnUrl,
+        string requestId,
+        CancellationToken ct);
+
+    /// <summary>Asks whether PayPal decided a dispute about a capture for the payer, which took the money back from the merchant.</summary>
+    /// <param name="captureId">The PayPal capture id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><see langword="true"/> only when a resolved dispute about the capture names the payer's favour.</returns>
+    /// <remarks>PayPal not answering, or the app lacking the disputes permission, is raised as the plugin's API exception, so a capture is never called reversed on a guess.</remarks>
+    Task<bool> HasBuyerFavourDisputeAsync(string captureId, CancellationToken ct);
 }
