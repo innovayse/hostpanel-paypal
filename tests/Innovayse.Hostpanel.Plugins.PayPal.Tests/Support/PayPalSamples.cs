@@ -21,6 +21,33 @@ internal static class PayPalSamples
     /// <summary>The path that refunds the sample capture.</summary>
     public const string RefundPath = "/v2/payments/captures/" + CaptureId + "/refund";
 
+    /// <summary>The vault customer id of the sample client, made the way the plugin makes it.</summary>
+    public static readonly string CustomerId = Innovayse.Hostpanel.Plugins.PayPal.Domain.PayPalVaultCustomerIds.For("client-1");
+
+    /// <summary>The setup token id used by the samples; it is the session id of a save-method session.</summary>
+    public const string SetupTokenId = "5C991763VB2781612";
+
+    /// <summary>The payment token id used by the samples; it is the method reference of a saved account.</summary>
+    public const string PaymentTokenId = "8kk8451t";
+
+    /// <summary>The path of the setup tokens.</summary>
+    public const string SetupTokensPath = "/v3/vault/setup-tokens";
+
+    /// <summary>The path of the sample setup token.</summary>
+    public const string SetupTokenPath = SetupTokensPath + "/" + SetupTokenId;
+
+    /// <summary>The path of the payment tokens.</summary>
+    public const string PaymentTokensPath = "/v3/vault/payment-tokens";
+
+    /// <summary>The path of the sample payment token.</summary>
+    public const string PaymentTokenPath = PaymentTokensPath + "/" + PaymentTokenId;
+
+    /// <summary>The path of the order endpoint.</summary>
+    public const string OrdersPath = "/v2/checkout/orders";
+
+    /// <summary>The path of the disputes endpoint.</summary>
+    public const string DisputesPath = "/v1/customer/disputes";
+
     /// <summary>An access token answer.</summary>
     public const string Token = """{"scope":"https://uri.paypal.com/services/payments/payment","access_token":"tok-1","token_type":"Bearer","app_id":"APP-1","expires_in":32400,"nonce":"n"}""";
 
@@ -64,7 +91,9 @@ internal static class PayPalSamples
         string orderStatus = "COMPLETED",
         string orderId = OrderId,
         string? captureId = CaptureId,
-        string? pendingReason = null)
+        string? pendingReason = null,
+        string? vaultId = null,
+        string vaultStatus = "VAULTED")
     {
         var members = new List<string>();
         if (captureId is not null)
@@ -84,8 +113,11 @@ internal static class PayPalSamples
         }
 
         var capture = "{" + string.Join(",", members) + "}";
+        var source = vaultId is null
+            ? string.Empty
+            : $",\"payment_source\":{{\"paypal\":{{\"attributes\":{{\"vault\":{{\"id\":\"{vaultId}\",\"status\":\"{vaultStatus}\",\"customer\":{{\"id\":\"{CustomerId}\"}}}}}}}}}}";
         return $$$"""
-            {"id":"{{{orderId}}}","status":"{{{orderStatus}}}","purchase_units":[{"reference_id":"default","payments":{"captures":[{{{capture}}}]}}]}
+            {"id":"{{{orderId}}}","status":"{{{orderStatus}}}","purchase_units":[{"reference_id":"default","payments":{"captures":[{{{capture}}}]}}]{{{source}}}}
             """;
     }
 
@@ -111,5 +143,69 @@ internal static class PayPalSamples
     public static string Error(string name, string debugId = "dbg-123")
     {
         return $$$"""{"name":"{{{name}}}","message":"SECRET-DETAIL-THAT-MUST-NOT-LEAK","debug_id":"{{{debugId}}}","details":[]}""";
+    }
+
+    /// <summary>Builds a setup token as PayPal answers it.</summary>
+    /// <param name="status">The setup token status word.</param>
+    /// <param name="withApproveLink">Whether the answer carries the page the payer is sent to.</param>
+    /// <param name="href">The address of that page.</param>
+    /// <returns>The JSON.</returns>
+    public static string SetupToken(
+        string status = "PAYER_ACTION_REQUIRED",
+        bool withApproveLink = true,
+        string href = "https://www.sandbox.paypal.com/agreements/approve?approval_session_id=" + SetupTokenId)
+    {
+        var link = withApproveLink ? $",{{\"href\":\"{href}\",\"rel\":\"approve\",\"method\":\"GET\"}}" : string.Empty;
+        return $"{{\"id\":\"{SetupTokenId}\",\"status\":\"{status}\",\"links\":[{{\"href\":\"https://api-m.sandbox.paypal.com{SetupTokenPath}\",\"rel\":\"self\",\"method\":\"GET\"}}{link}]}}";
+    }
+
+    /// <summary>Builds a payment token as PayPal answers it.</summary>
+    /// <param name="id">The payment token id.</param>
+    /// <param name="customerId">The vault customer the token belongs to.</param>
+    /// <param name="source">The payment source member, <c>paypal</c> or <c>card</c>.</param>
+    /// <returns>The JSON.</returns>
+    public static string PaymentToken(string id = PaymentTokenId, string? customerId = null, string source = "paypal")
+    {
+        return $"{{\"id\":\"{id}\",\"customer\":{{\"id\":\"{customerId ?? CustomerId}\"}},\"payment_source\":{{\"{source}\":{{\"email_address\":\"payer@example.test\"}}}}}}";
+    }
+
+    /// <summary>Builds one page of a customer's payment tokens.</summary>
+    /// <param name="totalPages">How many pages PayPal says there are.</param>
+    /// <param name="tokens">The token objects of the page, as JSON.</param>
+    /// <returns>The JSON.</returns>
+    public static string PaymentTokenPage(int totalPages, params string[] tokens)
+    {
+        return $"{{\"total_pages\":{totalPages},\"payment_tokens\":[{string.Join(",", tokens)}]}}";
+    }
+
+    /// <summary>Builds the list of disputes about the sample capture.</summary>
+    /// <param name="disputeId">The dispute id, or <see langword="null"/> for an empty list.</param>
+    /// <param name="status">The dispute status word.</param>
+    /// <returns>The JSON.</returns>
+    public static string DisputeList(string? disputeId, string status = "RESOLVED")
+    {
+        return disputeId is null
+            ? "{}"
+            : $"{{\"items\":[{{\"dispute_id\":\"{disputeId}\",\"status\":\"{status}\"}}]}}";
+    }
+
+    /// <summary>Builds one resolved dispute read on its own.</summary>
+    /// <param name="disputeId">The dispute id.</param>
+    /// <param name="outcome">The outcome word.</param>
+    /// <param name="captureId">The capture the dispute is about.</param>
+    /// <returns>The JSON.</returns>
+    public static string Dispute(string disputeId, string outcome, string captureId = CaptureId)
+    {
+        return $"{{\"dispute_id\":\"{disputeId}\",\"status\":\"RESOLVED\",\"dispute_outcome\":{{\"outcome_code\":\"{outcome}\"}},"
+            + $"\"disputed_transactions\":[{{\"seller_transaction_id\":\"{captureId}\"}}]}}";
+    }
+
+    /// <summary>Builds a refund as PayPal answers it.</summary>
+    /// <param name="status">The refund status word.</param>
+    /// <param name="id">The refund id.</param>
+    /// <returns>The JSON.</returns>
+    public static string RefundBody(string status, string id = "1JU08902781691411")
+    {
+        return $"{{\"id\":\"{id}\",\"status\":\"{status}\"}}";
     }
 }

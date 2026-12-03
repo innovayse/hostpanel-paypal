@@ -13,7 +13,7 @@ checkout page; the plugin captures the payment, reports its state to the host an
 external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
 
 - Plugin id: `paypal`, type `Payment`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.19.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
@@ -239,3 +239,16 @@ with a sandbox REST app and a sandbox buyer account before going live:
 ## Brand assets
 
 The PayPal monogram in `assets/icon.svg` and on the marketplace cover is the official mark published by PayPal, the PayPal Monogram download at https://newsroom.paypal-corp.com/download/PayPal-Monogram-Logo-2024.zip (from https://newsroom.paypal-corp.com/media-resources). The download holds PNG files only, so the icon is the same mark as a vector, in the three colours of the published monogram (#002991, #008CFF and #60CDFF). The name and logo belong to their owner. They are used here only to identify the integration, and they do not mean the owner endorses this plugin. The plugin's licence does not cover the logo.
+
+## Saved accounts, reversals and refund states (1.4.0)
+
+- **Saved accounts.** The plugin implements the SDK's stored credential contract on PayPal's Vault v3 API: setup token (`/v3/vault/setup-tokens`), payment token (`/v3/vault/payment-tokens`), and a charge as an order with `payment_source.paypal.vault_id`. The vault customer id is `hp` plus 20 hex characters of the SHA-256 of the host's client reference. The order of each charge, the session-to-token link and a customer's default account are kept in the plugin store (charge and session markers expire after 30 days).
+- **Reversals.** A fully refunded capture is reported as `Reversed` only when `/v1/customer/disputes` shows a resolved dispute for that capture with outcome `RESOLVED_BUYER_FAVOUR`. The REST app needs the disputes permission; without it the payment stays pending.
+- **Refunds.** A `PENDING` refund is followed with `GET /v2/payments/refunds/{id}`.
+- **Not supported:** reconciliation reports, `AUTHORIZE` holds (the SDK has no contract for them).
+
+### Assumptions to verify in the sandbox
+
+- A saved account is charged with `vault_id` alone (no `stored_credential` block), and the order completes without payer approval.
+- `customer.id` chosen by the plugin is accepted by the vault and by `GET /v3/vault/payment-tokens?customer_id=`.
+- The list of disputes can be filtered by `disputed_transaction_id` with the capture id, and a resolved dispute carries `dispute_outcome.outcome_code`.

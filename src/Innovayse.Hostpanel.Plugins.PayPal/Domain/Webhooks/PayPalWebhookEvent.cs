@@ -12,9 +12,14 @@ namespace Innovayse.Hostpanel.Plugins.PayPal.Domain.Webhooks;
 /// <c>MERCHANDISE_OR_SERVICE_NOT_RECEIVED</c>); <see langword="null"/> when the event carries none or the word is not a plain
 /// code, so no free text from PayPal ever reaches a log.
 /// </param>
+/// <param name="CaptureId">
+/// The capture the event is about: the resource id of a capture event, or the seller transaction of a dispute; <see langword="null"/>
+/// when the event names none. It lets the plugin find the order of a dispute, which names none itself.
+/// </param>
 internal sealed record PayPalWebhookEvent(
     string? Id,
     string EventType,
     string? GatewayOrderId,
     GatewayPaymentState? State,
-    string? Reason);
+    string? Reason,
+    string? CaptureId = null);

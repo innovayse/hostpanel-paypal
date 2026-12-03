@@ -6,6 +6,27 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-03
+
+### Added
+
+- Saved PayPal accounts (`IStoredCredentialPlugin`, capability `storedCredentials`) on the Vault v3 API. `EnsureCustomerAsync` derives a stable vault customer id from the host's client reference (no PayPal call). `BeginSaveMethodAsync` opens a setup token and sends the payer to PayPal's page; `CompleteSaveMethodAsync` exchanges the approved setup token for a payment token, once per session. `ChargeAsync` creates a `CAPTURE` order with `payment_source.paypal.vault_id`, keyed by the host's idempotency key, after PayPal confirms the account belongs to the customer; a refusal (HTTP 422) is a declined outcome, a charge PayPal asks the payer to confirm is `ActionRequired`. `FindChargeAsync` finds the order the plugin remembered for a key and captures it when the payer approved meanwhile. `ListMethodsAsync`, `SetDefaultMethodAsync` and `RemoveMethodAsync` list, mark and delete saved accounts, always checking they belong to the customer.
+- `PaymentInstruction.SavePaymentMethod`: the order asks PayPal to save the account when the payment succeeds (`attributes.vault.store_in_vault = ON_SUCCESS`) under the customer the host passes, and a stored account is reported in `GatewayPaymentStatus.SavedMethod` only once PayPal says it is `VAULTED`.
+- `GatewayPaymentState.Reversed`: a fully refunded capture with a resolved dispute decided for the payer (`RESOLVED_BUYER_FAVOUR` on that very capture, read from `/v1/customer/disputes`) is reported as reversed. When the disputes cannot be read the payment stays pending.
+- The webhook asks the host to read the order of a resolved dispute, found from the disputed capture, so a charge-back reaches the host without waiting for its schedule.
+- `IPaymentRefundStatePlugin`: a refund PayPal accepts as `PENDING` is reported as pending and followed through `GET /v2/payments/refunds/{id}` until completed or failed.
+- `PaymentFailureReason` on a declined capture (`Declined`, `ProcessingError`) and on an instrument declined at capture.
+
+### Changed
+
+- Built on `Hostpanel.Sdk` 3.19.0 (`sdkPackageVersion` 3.19.0); `minHostVersion` is now 0.12.0. The gateway takes the host's `IPluginStore` in its constructor.
+
+### Not done
+
+- Settlement reconciliation through `/v1/reporting/transactions`: the SDK has no reconciliation contract to feed, and the report lags by hours.
+- `intent=AUTHORIZE` holds: the SDK has no authorize and capture-later contract. The Subscriptions and Invoicing APIs would duplicate the host's invoicing.
+- Embedded card fields and the `Redirect` reply: the SDK 3.19.0 stored credential contract offers only the redirect session mode used here.
+
 ## [1.3.0] - 2026-11-21
 
 ### Added

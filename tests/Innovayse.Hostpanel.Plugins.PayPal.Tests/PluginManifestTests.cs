@@ -8,6 +8,7 @@ using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Lifecycle;
 using Hostpanel.Sdk.Plugins.Manifest;
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.StoredCredentials;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Tests;
 
@@ -51,7 +52,9 @@ public class PluginManifestTests
     {
         var manifest = Load();
 
-        Assert.Equal(new[] { PluginCapabilities.Endpoints, PluginCapabilities.PaymentReturn }, manifest.Capabilities.ToArray());
+        Assert.Equal(
+            new[] { PluginCapabilities.Endpoints, PluginCapabilities.PaymentReturn, PluginCapabilities.StoredCredentials },
+            manifest.Capabilities.ToArray());
         var route = Assert.Single(manifest.Api.Callbacks);
         Assert.Equal(PluginRouteMethod.Post, route.Method);
         Assert.Equal(PayPalWebhookEndpoint.Route, route.Path);
@@ -61,6 +64,8 @@ public class PluginManifestTests
         Assert.True(typeof(IPluginEndpoints).IsAssignableFrom(typeof(PayPalPaymentGateway)));
         Assert.True(typeof(IPaymentReturnPlugin).IsAssignableFrom(typeof(PayPalPaymentGateway)));
         Assert.True(typeof(IPluginStatus).IsAssignableFrom(typeof(PayPalPaymentGateway)));
+        Assert.True(typeof(IStoredCredentialPlugin).IsAssignableFrom(typeof(PayPalPaymentGateway)));
+        Assert.True(typeof(IPaymentRefundStatePlugin).IsAssignableFrom(typeof(PayPalPaymentGateway)));
     }
 
     /// <summary>The gateway does not claim the cancel capability: PayPal has no void for an order that was not captured.</summary>

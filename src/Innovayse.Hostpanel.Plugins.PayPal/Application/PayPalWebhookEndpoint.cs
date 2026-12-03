@@ -17,13 +17,14 @@ namespace Innovayse.Hostpanel.Plugins.PayPal.Application;
 /// again).
 /// </summary>
 /// <remarks>
-/// The SDK gives a callback no way to settle a payment, so the event never decides a payment's state: payments settle
-/// through <see cref="PayPalPaymentGateway.GetStatusAsync(string, CancellationToken)"/>, which the host's reconciliation polls and which always reads
-/// PayPal's own state. A verified event is recorded once in the plugin store, for a limited time, and logged; disputes
-/// are logged as warnings, since the host has no way to receive them. When an event names an order and the host offers
-/// <see cref="IPluginHostPaymentApi"/>, the endpoint also asks the host to read that order now. That is only a hint
-/// the host may ignore: the host reads the order through <c>GetStatusAsync</c> and the plugin never marks anything paid
-/// itself.
+/// The event never decides a payment's state: payments settle through
+/// <see cref="PayPalPaymentGateway.GetStatusAsync(string, CancellationToken)"/>, which the host calls and which always reads
+/// PayPal's own state, the dispute outcome included. A verified event is recorded once in the plugin store, for a limited
+/// time, and logged; disputes, reversals and denials are logged as warnings. When an event names an order, or names a capture
+/// whose order PayPal can tell (a resolved dispute names only the capture), and the host offers
+/// <see cref="IPluginHostPaymentApi"/>, the endpoint asks the host to read that order now, which is how a refund, a denial or a
+/// charge-back reaches the host before its own schedule would. That is only a hint the host may ignore: the plugin never marks
+/// anything paid or reversed itself.
 /// </remarks>
 internal sealed class PayPalWebhookEndpoint
 {
@@ -57,17 +58,23 @@ internal sealed class PayPalWebhookEndpoint
     /// <summary>Reads the event of a verified delivery.</summary>
     private readonly IPayPalWebhookEventReader _reader;
 
+    /// <summary>Gives the client that asks PayPal which order a capture belongs to.</summary>
+    private readonly Func<IPayPalApi> _client;
+
     /// <summary>Structured logger; it never receives a header or a body.</summary>
     private readonly ILogger _logger;
 
     /// <summary>Initializes a new instance of the <see cref="PayPalWebhookEndpoint"/> class.</summary>
     /// <param name="verifier">Asks PayPal whether a delivery is genuine; null when no webhook id is saved.</param>
     /// <param name="reader">Reads the event of a verified delivery.</param>
+    /// <param name="client">Gives the client that asks PayPal which order a capture belongs to.</param>
     /// <param name="logger">Structured logger.</param>
-    public PayPalWebhookEndpoint(IPayPalWebhookVerifier? verifier, IPayPalWebhookEventReader reader, ILogger logger)
+    public PayPalWebhookEndpoint(
+        IPayPalWebhookVerifier? verifier, IPayPalWebhookEventReader reader, Func<IPayPalApi> client, ILogger logger)
     {
         _verifier = verifier;
         _reader = reader;
+        _client = client;
         _logger = logger;
     }
 
@@ -129,8 +136,39 @@ internal sealed class PayPalWebhookEndpoint
             webhookEvent.State,
             webhookEvent.GatewayOrderId,
             webhookEvent.Reason);
-        await RequestOrderReadAsync(call.Host, webhookEvent.GatewayOrderId, eventId, ct);
+        var orderId = webhookEvent.GatewayOrderId ?? await FindOrderIdAsync(webhookEvent, eventId, ct);
+        await RequestOrderReadAsync(call.Host, orderId, eventId, ct);
         return Text(200, Acknowledged);
+    }
+
+    /// <summary>
+    /// Finds the order of an event that names none. A resolved dispute names the capture it is about, not the order, and the
+    /// order is what the host reads. Any failure leaves the order unknown: the host reads pending payments on its own schedule.
+    /// </summary>
+    /// <param name="webhookEvent">The verified event.</param>
+    /// <param name="eventId">The event id, for the log.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The order id, or <see langword="null"/> when the event is not a resolved dispute, names no capture or PayPal could not say.</returns>
+    private async Task<string?> FindOrderIdAsync(PayPalWebhookEvent webhookEvent, string eventId, CancellationToken ct)
+    {
+        if (webhookEvent.EventType != PayPalWebhookEventTypes.DisputeResolved || string.IsNullOrWhiteSpace(webhookEvent.CaptureId))
+        {
+            return null;
+        }
+
+        try
+        {
+            return (await _client().GetCaptureAsync(webhookEvent.CaptureId, ct)).OrderId;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The type only: neither the message nor a response body belongs in a log of this plugin.
+            _logger.LogWarning(
+                "The order of the dispute in PayPal event {EventId} could not be found: {ExceptionType}",
+                eventId,
+                ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>

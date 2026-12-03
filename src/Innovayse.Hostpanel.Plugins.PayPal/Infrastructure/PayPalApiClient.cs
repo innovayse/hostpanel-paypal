@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging;
 namespace Innovayse.Hostpanel.Plugins.PayPal.Infrastructure;
 
 /// <summary>
-/// Low-level HTTP client for the PayPal REST APIs this plugin uses: OAuth token, Orders v2, Payments v2 refunds and
+/// Low-level HTTP client for the PayPal REST APIs this plugin uses: OAuth token, Orders v2, Payments v2 refunds, Vault v3, the disputes of the Customer Disputes API and
 /// webhook signature verification. It owns the access token, turns every failure into a <see cref="PayPalApiException"/>
 /// and never logs or reports a credential or a response body.
 /// </summary>
@@ -40,6 +40,21 @@ internal sealed class PayPalApiClient : IPayPalApi
 
     /// <summary>The HTTP status PayPal answers to a token it no longer accepts.</summary>
     private const int UnauthorizedStatus = 401;
+
+    /// <summary>The HTTP status PayPal answers to a request it understood and refused to carry out.</summary>
+    private const int UnprocessableStatus = 422;
+
+    /// <summary>The HTTP status PayPal answers for a resource it does not know.</summary>
+    private const int NotFoundStatus = 404;
+
+    /// <summary>The most pages of a customer's payment tokens that are read, so a runaway answer cannot loop forever.</summary>
+    private const int MaxTokenPages = 20;
+
+    /// <summary>The most resolved disputes about one capture that are read one by one.</summary>
+    private const int MaxDisputesRead = 10;
+
+    /// <summary>The status of a dispute that has been decided.</summary>
+    private const string ResolvedDispute = "RESOLVED";
 
     /// <summary>The verification status PayPal answers for a genuine webhook delivery.</summary>
     private const string VerificationSuccess = "SUCCESS";
@@ -156,6 +171,166 @@ internal sealed class PayPalApiClient : IPayPalApi
         var text = await SendAuthorizedAsync(
             HttpMethod.Post, PayPalEndpoints.RefundCapture(captureId), "refund capture", body, requestId, fullRepresentation: false, ct);
         return Read<PayPalRefundWire>(text, "refund capture").ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task<PayPalRefund> GetRefundAsync(string refundId, CancellationToken ct)
+    {
+        var text = await SendAuthorizedAsync(
+            HttpMethod.Get, PayPalEndpoints.Refund(refundId), "show refund", null, null, fullRepresentation: false, ct);
+        return Read<PayPalRefundWire>(text, "show refund").ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task<PayPalSetupToken> CreateSetupTokenAsync(
+        string customerId, string returnUrl, string? brandName, string requestId, CancellationToken ct)
+    {
+        var body = PayPalRequests.SetupToken(customerId, returnUrl, brandName);
+        var text = await SendAuthorizedAsync(
+            HttpMethod.Post, PayPalEndpoints.SetupTokens, "create setup token", body, requestId, fullRepresentation: false, ct);
+        return Read<PayPalSetupTokenWire>(text, "create setup token").ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task<PayPalSetupToken?> GetSetupTokenAsync(string setupTokenId, CancellationToken ct)
+    {
+        var text = await SendOrNullWhenUnknownAsync(
+            HttpMethod.Get, PayPalEndpoints.SetupToken(setupTokenId), "show setup token", ct);
+        return text is null ? null : Read<PayPalSetupTokenWire>(text, "show setup token").ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task<PayPalPaymentToken> CreatePaymentTokenAsync(string setupTokenId, string requestId, CancellationToken ct)
+    {
+        var body = PayPalRequests.PaymentTokenFromSetup(setupTokenId);
+        var text = await SendAuthorizedAsync(
+            HttpMethod.Post, PayPalEndpoints.PaymentTokens, "create payment token", body, requestId, fullRepresentation: false, ct);
+        return Read<PayPalPaymentTokenWire>(text, "create payment token").ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task<PayPalPaymentToken?> GetPaymentTokenAsync(string paymentTokenId, CancellationToken ct)
+    {
+        var text = await SendOrNullWhenUnknownAsync(
+            HttpMethod.Get, PayPalEndpoints.PaymentToken(paymentTokenId), "show payment token", ct);
+        return text is null ? null : Read<PayPalPaymentTokenWire>(text, "show payment token").ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task<IReadOnlyList<PayPalPaymentToken>> ListPaymentTokensAsync(string customerId, CancellationToken ct)
+    {
+        var tokens = new List<PayPalPaymentToken>();
+        for (var page = 1; page <= MaxTokenPages; page++)
+        {
+            var text = await SendAuthorizedAsync(
+                HttpMethod.Get,
+                PayPalEndpoints.PaymentTokensOf(customerId, page),
+                "list payment tokens",
+                null,
+                null,
+                fullRepresentation: false,
+                ct);
+            var answer = Read<PayPalPaymentTokenListWire>(text, "list payment tokens");
+            tokens.AddRange((answer.PaymentTokens ?? []).Where(t => t.IsPayPalAccount && !string.IsNullOrEmpty(t.Id)).Select(t => t.ToDomain()));
+            if (page >= answer.TotalPages)
+            {
+                break;
+            }
+        }
+
+        return tokens;
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task DeletePaymentTokenAsync(string paymentTokenId, CancellationToken ct)
+    {
+        await SendOrNullWhenUnknownAsync(
+            HttpMethod.Delete, PayPalEndpoints.PaymentToken(paymentTokenId), "delete payment token", ct);
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal failed in a way that does not refuse the charge, or could not be reached.</exception>
+    public async Task<PayPalOrder?> ChargePaymentTokenAsync(
+        string paymentTokenId,
+        PayPalCurrency currency,
+        long amountMinor,
+        string invoiceReference,
+        string? returnUrl,
+        string requestId,
+        CancellationToken ct)
+    {
+        var body = PayPalRequests.VaultedOrder(paymentTokenId, currency, amountMinor, invoiceReference, returnUrl);
+        try
+        {
+            var text = await SendAuthorizedAsync(
+                HttpMethod.Post, PayPalEndpoints.Orders, "charge payment token", body, requestId, fullRepresentation: true, ct);
+            return Read<PayPalOrderWire>(text, "charge payment token").ToDomain();
+        }
+        catch (PayPalApiException ex) when (ex.HttpStatus == UnprocessableStatus)
+        {
+            // PayPal understood the request and refused to take the money (a declined account, a payer who cannot pay).
+            // Any other failure leaves the outcome unknown and is raised.
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="PayPalApiException">PayPal refused the call or could not be reached.</exception>
+    public async Task<bool> HasBuyerFavourDisputeAsync(string captureId, CancellationToken ct)
+    {
+        var listText = await SendOrNullWhenUnknownAsync(
+            HttpMethod.Get, PayPalEndpoints.DisputesAbout(captureId), "list disputes", ct);
+        if (listText is null)
+        {
+            return false;
+        }
+
+        var resolved = (Read<PayPalDisputeListWire>(listText, "list disputes").Items ?? [])
+            .Where(d => !string.IsNullOrEmpty(d.DisputeId) && string.Equals(d.Status, ResolvedDispute, StringComparison.Ordinal))
+            .Take(MaxDisputesRead);
+        foreach (var listed in resolved)
+        {
+            var text = await SendAuthorizedAsync(
+                HttpMethod.Get, PayPalEndpoints.Dispute(listed.DisputeId!), "show dispute", null, null, fullRepresentation: false, ct);
+            var dispute = Read<PayPalDisputeWire>(text, "show dispute");
+
+            // The outcome counts only for a dispute that names this very capture, so a dispute about another payment of
+            // the same payer can never reverse this one.
+            if (string.Equals(dispute.DisputeOutcome?.OutcomeCode, PayPalDisputeOutcomes.ResolvedBuyerFavour, StringComparison.Ordinal)
+                && (dispute.DisputedTransactions ?? []).Any(t => string.Equals(t.SellerTransactionId, captureId, StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Sends an authorised call whose answer may be "PayPal does not know that resource".</summary>
+    /// <param name="method">The HTTP method.</param>
+    /// <param name="path">The path below the environment's host.</param>
+    /// <param name="operation">What is being done, for the error message.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The response body text, or <see langword="null"/> when PayPal answered that the resource is unknown.</returns>
+    /// <exception cref="PayPalApiException">PayPal refused the call in any other way or could not be reached.</exception>
+    private async Task<string?> SendOrNullWhenUnknownAsync(HttpMethod method, string path, string operation, CancellationToken ct)
+    {
+        try
+        {
+            return await SendAuthorizedAsync(method, path, operation, null, null, fullRepresentation: false, ct);
+        }
+        catch (PayPalApiException ex) when (ex.HttpStatus == NotFoundStatus
+            || ex.ErrorName is PayPalErrorNames.ResourceNotFound or PayPalErrorNames.InvalidResourceId)
+        {
+            return null;
+        }
     }
 
     /// <inheritdoc/>

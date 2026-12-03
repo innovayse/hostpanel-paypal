@@ -19,6 +19,18 @@ internal static class PayPalRequests
     /// <summary>The button label on PayPal's page that takes the payer straight to paying.</summary>
     private const string PayNow = "PAY_NOW";
 
+    /// <summary>The vault instruction that stores the method only when the payment succeeded.</summary>
+    private const string StoreOnSuccess = "ON_SUCCESS";
+
+    /// <summary>The vault usage of a method the merchant charges later.</summary>
+    private const string MerchantUsage = "MERCHANT";
+
+    /// <summary>The vault customer type of a consumer, as opposed to a business.</summary>
+    private const string ConsumerCustomer = "CONSUMER";
+
+    /// <summary>The type of the token an approved setup token is exchanged from.</summary>
+    private const string SetupTokenType = "SETUP_TOKEN";
+
     /// <summary>The reference id of the one purchase unit.</summary>
     private const string DefaultReferenceId = "default";
 
@@ -109,6 +121,22 @@ internal static class PayPalRequests
             };
         }
 
+        if (instruction.SavePaymentMethod && PayPalVaultCustomerIds.IsValid(instruction.CustomerRef))
+        {
+            // Saved only when the payment succeeds, and only under the customer id the host got from EnsureCustomerAsync:
+            // a token under a customer id the plugin could not list later would be a method nobody can charge.
+            paypal["attributes"] = new JsonObject
+            {
+                ["customer"] = new JsonObject { ["id"] = instruction.CustomerRef },
+                ["vault"] = new JsonObject
+                {
+                    ["store_in_vault"] = StoreOnSuccess,
+                    ["usage_type"] = MerchantUsage,
+                    ["customer_type"] = ConsumerCustomer,
+                },
+            };
+        }
+
         var body = new JsonObject
         {
             ["intent"] = CaptureIntent,
@@ -116,6 +144,92 @@ internal static class PayPalRequests
             ["payment_source"] = new JsonObject { ["paypal"] = paypal },
         };
         return body.ToJsonString();
+    }
+
+    /// <summary>Builds the body that opens a vault session in which the payer approves saving a PayPal account.</summary>
+    /// <param name="customerId">The vault customer id the saved account is kept under.</param>
+    /// <param name="returnUrl">The address the payer is returned to, whether they approve or cancel.</param>
+    /// <param name="brandName">The name to show on PayPal's page; <see langword="null"/> for PayPal's default.</param>
+    /// <returns>The JSON body.</returns>
+    public static string SetupToken(string customerId, string returnUrl, string? brandName)
+    {
+        var experience = new JsonObject
+        {
+            ["shipping_preference"] = NoShipping,
+            ["return_url"] = returnUrl,
+            ["cancel_url"] = returnUrl,
+        };
+        if (!string.IsNullOrWhiteSpace(brandName))
+        {
+            experience["brand_name"] = Truncate(brandName, MaxBrandNameLength);
+        }
+
+        return new JsonObject
+        {
+            ["customer"] = new JsonObject { ["id"] = customerId },
+            ["payment_source"] = new JsonObject
+            {
+                ["paypal"] = new JsonObject
+                {
+                    ["usage_type"] = MerchantUsage,
+                    ["customer_type"] = ConsumerCustomer,
+                    ["experience_context"] = experience,
+                },
+            },
+        }.ToJsonString();
+    }
+
+    /// <summary>Builds the body that turns an approved setup token into a payment token.</summary>
+    /// <param name="setupTokenId">The approved setup token id.</param>
+    /// <returns>The JSON body.</returns>
+    public static string PaymentTokenFromSetup(string setupTokenId)
+    {
+        return new JsonObject
+        {
+            ["payment_source"] = new JsonObject
+            {
+                ["token"] = new JsonObject { ["id"] = setupTokenId, ["type"] = SetupTokenType },
+            },
+        }.ToJsonString();
+    }
+
+    /// <summary>
+    /// Builds the body of an immediate capture charged to a saved PayPal account. The payer is not present: the order
+    /// names the payment token and completes without an approval, unless PayPal asks the payer to confirm, in which case
+    /// the return address is where the payer comes back to.
+    /// </summary>
+    /// <param name="paymentTokenId">The payment token id (the vault id).</param>
+    /// <param name="currency">The currency of the amount.</param>
+    /// <param name="amountMinor">The amount in minor units.</param>
+    /// <param name="invoiceReference">The host's invoice reference, kept on the order for the merchant's records.</param>
+    /// <param name="returnUrl">The address the payer returns to after confirming, or <see langword="null"/> when the host sent none.</param>
+    /// <returns>The JSON body.</returns>
+    public static string VaultedOrder(
+        string paymentTokenId, PayPalCurrency currency, long amountMinor, string invoiceReference, string? returnUrl)
+    {
+        var paypal = new JsonObject { ["vault_id"] = paymentTokenId };
+        if (!string.IsNullOrWhiteSpace(returnUrl))
+        {
+            paypal["experience_context"] = new JsonObject
+            {
+                ["shipping_preference"] = NoShipping,
+                ["return_url"] = returnUrl,
+                ["cancel_url"] = returnUrl,
+            };
+        }
+
+        return new JsonObject
+        {
+            ["intent"] = CaptureIntent,
+            ["purchase_units"] = new JsonArray(new JsonObject
+            {
+                ["reference_id"] = DefaultReferenceId,
+                ["invoice_id"] = Truncate(invoiceReference, MaxInvoiceIdLength),
+                ["custom_id"] = Truncate(invoiceReference, MaxCustomIdLength),
+                ["amount"] = Money(currency, amountMinor),
+            }),
+            ["payment_source"] = new JsonObject { ["paypal"] = paypal },
+        }.ToJsonString();
     }
 
     /// <summary>Builds the refund body for a capture.</summary>

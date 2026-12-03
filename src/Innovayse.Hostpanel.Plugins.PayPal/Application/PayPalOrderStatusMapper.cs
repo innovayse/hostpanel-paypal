@@ -2,6 +2,7 @@ using Innovayse.Hostpanel.Plugins.PayPal.Domain;
 using Innovayse.Hostpanel.Plugins.PayPal.Domain.Enums;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.StoredCredentials;
 using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.PayPal.Application;
@@ -26,7 +27,7 @@ internal static class PayPalOrderStatusMapper
     /// finished is pending, and a voided order or a denied or failed capture is declined. A fully refunded capture is
     /// pending, not declined: the SDK has no refunded state, and declined tells the host the session is dead so another
     /// payment may open against money that was taken and returned. Pending keeps the host waiting and credits nothing, so
-    /// an operator settles it.
+    /// an operator settles it; the gateway turns it into a reversal only when PayPal's disputes say the payer won.
     /// </summary>
     /// <param name="order">The order as PayPal reports it.</param>
     /// <param name="requestedOrderId">The order id the host asked about; a paid order must carry exactly this id.</param>
@@ -41,6 +42,7 @@ internal static class PayPalOrderStatusMapper
         switch (orderStatus)
         {
             case PayPalOrderStatus.Voided:
+                // A voided order carries no reason: nobody paid and PayPal does not say why.
                 return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, order.Status);
             case PayPalOrderStatus.Completed:
                 return MapCompleted(order, requestedOrderId, logger);
@@ -88,8 +90,9 @@ internal static class PayPalOrderStatusMapper
             case PayPalCaptureStatus.PartiallyRefunded:
                 return MapPaid(order, capture, raw, requestedOrderId, logger);
             case PayPalCaptureStatus.Declined:
+                return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, raw) { FailureReason = PaymentFailureReason.Declined };
             case PayPalCaptureStatus.Failed:
-                return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, raw);
+                return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, raw) { FailureReason = PaymentFailureReason.ProcessingError };
             default:
                 return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, raw);
         }
@@ -132,7 +135,22 @@ internal static class PayPalOrderStatusMapper
             return Hold(raw, requestedOrderId, AmountNotPositive, logger);
         }
 
-        return new GatewayPaymentStatus(GatewayPaymentState.Paid, capture.Id, raw, amountMinor, currency.Numeric);
+        return new GatewayPaymentStatus(GatewayPaymentState.Paid, capture.Id, raw, amountMinor, currency.Numeric, SavedMethodOf(order));
+    }
+
+    /// <summary>
+    /// Reads the PayPal account the payer let be saved with the payment. It counts only when PayPal says the account is
+    /// stored (<c>VAULTED</c>): an id PayPal has made but not stored cannot be charged yet, and a method the host holds
+    /// but cannot charge is worse than none.
+    /// </summary>
+    /// <param name="order">The order as PayPal reports it.</param>
+    /// <returns>The saved method, or <see langword="null"/> when no method was stored with the payment.</returns>
+    public static SavedMethod? SavedMethodOf(PayPalOrder order)
+    {
+        return order.Vault is { Id: { Length: > 0 } id } vault
+            && PayPalWire.Parse(vault.Status, PayPalVaultStatus.Unknown) == PayPalVaultStatus.Vaulted
+                ? PayPalStoredCredentials.Method(id, false)
+                : null;
     }
 
     /// <summary>Answers pending for a completed order that cannot be reported as paid, and logs why.</summary>

@@ -87,6 +87,9 @@ public class PayPalGetStatusTests
         var harness = new GatewayHarness();
         harness.Handler.Reply(HttpMethod.Get, PayPalSamples.OrderPath, HttpStatusCode.OK, PayPalSamples.Captured(captureStatus));
 
+        // A fully refunded capture makes the plugin ask PayPal's disputes whether the payer won; here there are none.
+        harness.Handler.Reply(HttpMethod.Get, PayPalSamples.DisputesPath, HttpStatusCode.OK, PayPalSamples.DisputeList(null));
+
         var result = await harness.Gateway.GetStatusAsync(PayPalSamples.OrderId, CancellationToken.None);
 
         Assert.Equal(expected, result.State);
